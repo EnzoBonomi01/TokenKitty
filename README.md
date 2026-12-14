@@ -97,9 +97,6 @@ executável não é assinado. Por isso:
 - Configuração: `%APPDATA%\TokenKitty\config.json`
 - Cópia privada do Antigravity CLI (opcional): `%LOCALAPPDATA%\TokenKitty\bin`
 
-Quem usava a versão antiga (Limitten) tem as pastas migradas automaticamente
-na primeira execução.
-
 ## Desenvolvimento
 
 Flags úteis para desenvolvimento: `--demo`, `--show-popup`, `--welcome`,

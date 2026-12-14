@@ -227,6 +227,7 @@ pub fn render(
         ),
         Page::Working(p, action) => {
             let fallback = match action {
+                Action::Install if *p == Provider::Codex => "Procurando o Codex CLI neste PC…",
                 Action::Install => {
                     "Instalando o Antigravity CLI do Google. Isso pode levar alguns minutos."
                 }
@@ -244,6 +245,14 @@ pub fn render(
         }
         Page::Prompt(p, issue, _) => {
             let (message, button) = match issue {
+                Issue::Install if *p == Provider::Codex => (
+                    "O gato usa o Codex CLI oficial da OpenAI, que não foi encontrado neste PC. Instale com npm i -g @openai/codex num terminal e clique em Verificar de novo.",
+                    "Verificar de novo",
+                ),
+                Issue::Login if *p == Provider::Codex => (
+                    "Entre com sua conta ChatGPT no navegador. Assim que você entrar no Codex, o gato vai buscar seus limites.",
+                    "Continuar com ChatGPT ↗",
+                ),
                 Issue::Install => (
                     "O gato precisa do Antigravity CLI oficial do Google. Instalar uma cópia para o TokenKitty neste PC? O download é de cerca de 300 MB.",
                     "Instalar e continuar",

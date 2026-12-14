@@ -86,8 +86,16 @@ pub fn collect_local(provider: Provider) -> ProviderUsage {
     if provider == Provider::Claude {
         collect_claude(&home, now, offset)
     } else {
-        collect_codex(&home, now, offset)
+        collect_codex(&codex_home(&home), now, offset)
     }
+}
+
+/// Where the Codex CLI keeps its state: `CODEX_HOME` when set, like the CLI itself.
+fn codex_home(home: &Path) -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"))
 }
 
 fn format_plan_name(raw: &str) -> String {
@@ -377,7 +385,9 @@ fn fetch_claude_usage_json(_access_token: &str) -> Result<String, String> {
     Err("Coleta HTTP disponível apenas no Windows".to_string())
 }
 
-// ---------- Codex Collector (100% local session rollout JSONL) ----------
+// ---------- Codex local fallback (session rollout JSONL) ----------
+// The live read goes through the official CLI (`codex.rs`). These files only hold the
+// limits from the last turn, and newer CLIs keep sessions elsewhere.
 
 #[derive(Debug, Deserialize)]
 struct CodexRolloutLine {
@@ -390,30 +400,45 @@ struct CodexRolloutPayload {
     rate_limits: Option<CodexRateLimits>,
 }
 
+/// Rollout files use snake_case; the CLI's `account/rateLimits/read` uses camelCase.
 #[derive(Debug, Deserialize)]
-struct CodexRateLimits {
+pub struct CodexRateLimits {
     primary: Option<CodexBucket>,
     secondary: Option<CodexBucket>,
+    #[serde(alias = "planType")]
     plan_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct CodexBucket {
+    #[serde(alias = "usedPercent")]
     used_percent: f32,
+    #[serde(alias = "windowDurationMins")]
     window_minutes: Option<u32>,
+    #[serde(alias = "resetsAt")]
     resets_at: Option<i64>,
 }
 
-fn collect_codex(home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
-    let sessions_root = home.join(".codex").join("sessions");
+/// A session file older than the five-hour window cannot tell the current limits.
+const CODEX_FILE_MAX_AGE_SECS: i64 = 5 * 3600;
+pub const CODEX_LOCAL_NOTE: &str = "Dados do último uso do Codex neste PC";
+
+fn collect_codex(codex_home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
+    let sessions_root = codex_home.join("sessions");
     let mut files = Vec::new();
     collect_jsonl_files(&sessions_root, &mut files);
     files.sort_by_key(|a| std::cmp::Reverse(a.1));
 
-    for (path, _) in files.into_iter().take(12) {
+    let fresh = |mtime: &SystemTime| {
+        mtime
+            .duration_since(UNIX_EPOCH)
+            .is_ok_and(|d| now_unix - d.as_secs() as i64 <= CODEX_FILE_MAX_AGE_SECS)
+    };
+    for (path, _) in files.into_iter().take_while(|(_, m)| fresh(m)).take(12) {
         if let Ok(content) = fs::read_to_string(&path)
-            && let Some(usage) = parse_codex_rollout_jsonl(&content, now_unix, offset_secs)
+            && let Some(mut usage) = parse_codex_rollout_jsonl(&content, now_unix, offset_secs)
         {
+            usage.status_note = Some(CODEX_LOCAL_NOTE.into());
             return usage;
         }
     }
@@ -457,62 +482,66 @@ pub fn parse_codex_rollout_jsonl(
         else {
             continue;
         };
-
-        let plan = rl
-            .plan_type
-            .as_deref()
-            .map(format_plan_name)
-            .filter(|s| !s.is_empty());
-
-        let mut metrics = Vec::new();
-        if let Some(primary) = rl.primary {
-            let (label, short) = match primary.window_minutes {
-                Some(300) | None => ("Sessão de 5 horas".to_string(), "sessão".to_string()),
-                Some(mins) if mins % 60 == 0 => (
-                    format!("Sessão de {} horas", mins / 60),
-                    "sessão".to_string(),
-                ),
-                Some(mins) => (format!("Janela ({mins} min)"), "sessão".to_string()),
-            };
-            let (pct, reset) = match primary.resets_at {
-                Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
-                Some(ts) => (
-                    primary.used_percent,
-                    format_reset_timestamp(ts, now_unix, offset_secs),
-                ),
-                None => (primary.used_percent, "Em andamento".to_string()),
-            };
-            metrics.push(LimitMetric::new(label, short, pct, reset));
-        }
-        if let Some(secondary) = rl.secondary {
-            let (label, short) = match secondary.window_minutes {
-                Some(10_080) | None => ("Semanal".to_string(), "semanal".to_string()),
-                Some(mins) if mins % 1_440 == 0 => {
-                    (format!("{} dias", mins / 1_440), "semanal".to_string())
-                }
-                Some(mins) => (format!("Janela ({mins} min)"), "semanal".to_string()),
-            };
-            let (pct, reset) = match secondary.resets_at {
-                Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
-                Some(ts) => (
-                    secondary.used_percent,
-                    format_reset_timestamp(ts, now_unix, offset_secs),
-                ),
-                None => (secondary.used_percent, "Em andamento".to_string()),
-            };
-            metrics.push(LimitMetric::new(label, short, pct, reset));
-        }
-
-        if !metrics.is_empty() {
-            return Some(ProviderUsage {
-                provider: Provider::Codex,
-                plan,
-                metrics,
-                status_note: None,
-            });
+        if let Some(usage) = codex_usage(rl, now_unix, offset_secs) {
+            return Some(usage);
         }
     }
     None
+}
+
+/// Turns one Codex rate-limit snapshot into the cat's metrics. `None` when it has no window.
+pub fn codex_usage(rl: CodexRateLimits, now_unix: i64, offset_secs: i64) -> Option<ProviderUsage> {
+    let plan = rl
+        .plan_type
+        .as_deref()
+        .map(format_plan_name)
+        .filter(|s| !s.is_empty());
+
+    let mut metrics = Vec::new();
+    if let Some(primary) = rl.primary {
+        let (label, short) = match primary.window_minutes {
+            Some(300) | None => ("Sessão de 5 horas".to_string(), "sessão".to_string()),
+            Some(mins) if mins % 60 == 0 => (
+                format!("Sessão de {} horas", mins / 60),
+                "sessão".to_string(),
+            ),
+            Some(mins) => (format!("Janela ({mins} min)"), "sessão".to_string()),
+        };
+        let (pct, reset) = match primary.resets_at {
+            Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
+            Some(ts) => (
+                primary.used_percent,
+                format_reset_timestamp(ts, now_unix, offset_secs),
+            ),
+            None => (primary.used_percent, "Em andamento".to_string()),
+        };
+        metrics.push(LimitMetric::new(label, short, pct, reset));
+    }
+    if let Some(secondary) = rl.secondary {
+        let (label, short) = match secondary.window_minutes {
+            Some(10_080) | None => ("Semanal".to_string(), "semanal".to_string()),
+            Some(mins) if mins % 1_440 == 0 => {
+                (format!("{} dias", mins / 1_440), "semanal".to_string())
+            }
+            Some(mins) => (format!("Janela ({mins} min)"), "semanal".to_string()),
+        };
+        let (pct, reset) = match secondary.resets_at {
+            Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
+            Some(ts) => (
+                secondary.used_percent,
+                format_reset_timestamp(ts, now_unix, offset_secs),
+            ),
+            None => (secondary.used_percent, "Em andamento".to_string()),
+        };
+        metrics.push(LimitMetric::new(label, short, pct, reset));
+    }
+
+    (!metrics.is_empty()).then_some(ProviderUsage {
+        provider: Provider::Codex,
+        plan,
+        metrics,
+        status_note: None,
+    })
 }
 
 // ---------- Antigravity CLI and manual snapshots ----------
@@ -853,6 +882,32 @@ mod tests {
         assert_eq!(usage.metrics[0].rounded_percent(usage.provider), 0);
         assert_eq!(usage.metrics[0].reset_display, "Janela resetada");
         assert_eq!(usage.metrics[1].rounded_percent(usage.provider), 15);
+    }
+
+    #[test]
+    fn codex_session_files_only_count_while_their_window_can_be_current() {
+        let dir = std::env::temp_dir().join(format!("tokenkitty-codex-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let day = dir.join("sessions").join("2026").join("12").join("14");
+        fs::create_dir_all(&day).unwrap();
+        let file = day.join("rollout.jsonl");
+        fs::write(&file, "{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":20,\"window_minutes\":300,\"resets_at\":4000000000},\"secondary\":{\"used_percent\":30,\"window_minutes\":10080,\"resets_at\":4000000000}}}}\n").unwrap();
+        let written = fs::metadata(&file)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+
+        let recent = collect_codex(&dir, written + 60, 0);
+        assert_eq!(recent.metrics.len(), 2);
+        // Copied from a file, never presented as a live read.
+        assert_eq!(recent.status_note.as_deref(), Some(CODEX_LOCAL_NOTE));
+
+        let old = collect_codex(&dir, written + CODEX_FILE_MAX_AGE_SECS + 60, 0);
+        assert!(old.metrics.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

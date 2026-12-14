@@ -1,4 +1,5 @@
 use crate::agy::{self, Action, Issue, Progress, Step};
+use crate::codex;
 use crate::collectors::{antigravity_snapshot_path, collect_local, now_unix_secs, user_home_dir};
 use std::path::Path;
 use std::sync::Arc;
@@ -126,7 +127,10 @@ impl Monitor {
         self.jobs
             .iter()
             .find(|job| job.provider == provider && job.kind == Kind::Connect)
-            .map(|job| job.progress.get().text())
+            .map(|job| match provider {
+                Provider::Codex => codex::step_text(job.progress.get()),
+                _ => job.progress.get().text(),
+            })
     }
 
     pub fn refresh(&mut self, providers: Providers) {
@@ -162,6 +166,8 @@ impl Monitor {
                 agy::collect(action, &weak, &shared)
             } else if provider == Provider::Claude {
                 crate::claude::collect(action, &weak, &shared)
+            } else if provider == Provider::Codex {
+                codex::collect(action, &weak, &shared)
             } else {
                 shared.set(Step::Usage);
                 let usage = collect_local(provider);
@@ -299,12 +305,18 @@ impl Monitor {
             (Kind::Refresh, response) => {
                 let usage = match response {
                     Ok(usage) => {
-                        snapshot.updated_unix_secs = Some(now_unix_secs());
+                        // Limits copied from an old local session are not a live update.
+                        if usage.status_note.is_none() {
+                            snapshot.updated_unix_secs = Some(now_unix_secs());
+                        }
                         usage
                     }
                     Err(issue) => ProviderUsage::unavailable(
                         job.provider,
                         match issue {
+                            Issue::Install if job.provider == Provider::Codex => {
+                                "Codex CLI não encontrado · veja Provedores".into()
+                            }
                             Issue::Install => "CLI indisponível · reconecte o Antigravity".into(),
                             Issue::Login => "Sessão expirada · conecte novamente".into(),
                             Issue::OtherAccount => "Conta sem plano · conecte novamente".into(),

@@ -31,21 +31,40 @@ Dê um nome pro gato e escolha uma das 7 raças, ou qualquer outra cor:
 
 ## Instalar
 
-O jeito recomendado é compilar o TokenKitty no seu próprio PC, a partir do
-seu fork.
+Você tem duas opções:
 
-### Requisitos
+1. **Baixar o executável pronto** na página de Releases. É o caminho mais
+   rápido, mas o executável não é assinado, então o Windows 11 pode bloqueá-lo
+   e aí é preciso desativar uma proteção do sistema.
+2. **Fazer um fork do projeto e compilar no seu PC.** Dá um pouco mais de
+   trabalho e exige o Rust instalado.
 
-- Windows 10 ou 11 (x64).
+### Opção 1: executável pronto
+
+1. Abra a página de
+   [Releases](https://github.com/EnzoBonomi01/TokenKitty/releases/latest).
+2. Baixe `tokenkitty-windows-x64.zip` e extraia em uma pasta sua.
+3. Rode `tokenkitty.exe`.
+
+Se aparecer "O controle inteligente de aplicativos bloqueou um aplicativo que
+pode não ser seguro", o Windows não oferece como liberar só o TokenKitty. Para
+usar o executável pronto, desative essa proteção em **Segurança do Windows →
+Controle de aplicativos e do navegador → Configurações do Controle Inteligente
+de Aplicativos**. Isso vale para todos os programas do PC, então avalie antes.
+
+Se aparecer "O Windows protegeu o computador" (SmartScreen), clique em
+**Mais informações → Executar assim mesmo**.
+
+### Opção 2: compilar a partir do seu fork
+
+Requisitos:
+
 - [Rust](https://rustup.rs) estável. Na instalação, aceite instalar o Visual
   Studio Build Tools com **Desenvolvimento para desktop com C++**: o Rust usa
   o linker da Microsoft.
 - [Git](https://git-scm.com).
-- Para cada provedor, a ferramenta oficial já logada neste PC
-  (Claude Code, Codex CLI ou Antigravity). O TokenKitty atualiza os limites
-  da conta ativa a cada 3 minutos.
 
-### Passo a passo
+Passo a passo:
 
 1. Faça um fork deste repositório no GitHub (botão **Fork**).
 2. Clone o seu fork e compile:
@@ -67,30 +86,27 @@ seu fork.
    & "$dest\tokenkitty.exe"
    ```
 
-4. Os provedores que já estão logados neste PC se conectam sozinhos. Para
-   conectar ou desconectar os outros, clique com o botão direito no ícone da
-   bandeja e escolha **Gerenciar provedores…**.
-5. Para iniciar junto com o Windows, clique com o botão direito no ícone da
-   bandeja e marque **Iniciar com o Windows**.
-
 Para atualizar, sincronize o seu fork no GitHub (**Sync fork**), rode
 `git pull`, feche o gato (**Sair** na bandeja), compile de novo e repita o
 passo 3.
 
-### Executável pronto (Releases)
+O Controle Inteligente de Aplicativos também pode bloquear a compilação local.
+Se isso acontecer, vale a mesma orientação da opção 1.
 
-Cada versão também tem um `tokenkitty-windows-x64.zip` na página de
-[Releases](https://github.com/EnzoBonomi01/TokenKitty/releases/latest), mas o
-executável não é assinado. Por isso:
+### Depois de instalar
 
-- Com o **Controle Inteligente de Aplicativos** do Windows 11 ativado, o
-  Windows pode bloquear o TokenKitty sem oferecer como liberar só ele. Se isso
-  acontecer, para usar o executável pronto é preciso desativar essa proteção em **Segurança do
-  Windows → Controle de aplicativos e do navegador → Configurações do Controle
-  Inteligente de Aplicativos**. Isso vale para todos os programas do PC, então
-  avalie antes. Essa proteção também pode bloquear a compilação local.
-- Com ela desativada, o SmartScreen ainda pode avisar "O Windows protegeu o
-  computador". Clique em **Mais informações → Executar assim mesmo**.
+- Os provedores que já estão logados neste PC se conectam sozinhos. Para
+  conectar ou desconectar os outros, clique com o botão direito no ícone da
+  bandeja e escolha **Gerenciar provedores…**.
+- Para iniciar junto com o Windows, clique com o botão direito no ícone da
+  bandeja e marque **Iniciar com o Windows**.
+
+### Requisitos dos provedores
+
+- Windows 10 ou 11 (x64).
+- Para cada provedor, a ferramenta oficial já logada neste PC
+  (Claude Code, Codex CLI ou Antigravity). O TokenKitty atualiza os limites
+  da conta ativa a cada 3 minutos.
 
 ## Onde ficam os dados
 

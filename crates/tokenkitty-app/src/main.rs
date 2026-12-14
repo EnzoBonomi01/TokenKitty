@@ -2,6 +2,10 @@
 
 #[cfg(windows)]
 mod agy;
+#[cfg(windows)]
+mod claude;
+#[cfg(windows)]
+mod codex;
 mod collectors;
 mod customize;
 #[cfg(windows)]

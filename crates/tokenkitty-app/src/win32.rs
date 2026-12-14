@@ -773,7 +773,7 @@ mod imp {
                 (setup::CONTINUE, Page::Prompt(p, issue, failed)) => {
                     let action = match issue {
                         Issue::Install => Action::Install,
-                        Issue::Login => Action::Login,
+                        Issue::Login | Issue::OtherAccount => Action::Login,
                         Issue::Retry(_) => *failed,
                     };
                     s.monitor.connect(*p, action);

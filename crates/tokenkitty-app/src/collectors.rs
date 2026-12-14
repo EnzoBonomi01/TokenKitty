@@ -86,8 +86,16 @@ pub fn collect_local(provider: Provider) -> ProviderUsage {
     if provider == Provider::Claude {
         collect_claude(&home, now, offset)
     } else {
-        collect_codex(&home, now, offset)
+        collect_codex(&codex_home(&home), now, offset)
     }
+}
+
+/// Where the Codex CLI keeps its state: `CODEX_HOME` when set, like the CLI itself.
+fn codex_home(home: &Path) -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"))
 }
 
 fn format_plan_name(raw: &str) -> String {
@@ -140,51 +148,56 @@ struct ClaudeUsageBucket {
     resets_at: Option<String>,
 }
 
-fn collect_claude(home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
+/// The result of reading the Claude Code login on this PC.
+#[derive(Debug, PartialEq)]
+pub enum ClaudeRead {
+    Usage(ProviderUsage),
+    /// No usable claude.ai login: no file, no OAuth block, no token, expired or rejected.
+    SignIn,
+    Failed(String),
+}
+
+pub const CLAUDE_SIGN_IN_NOTE: &str = "Entre no Claude Code com sua conta claude.ai";
+const CLAUDE_UNAUTHORIZED: &str = "unauthorized";
+
+pub fn read_claude(home: &Path, now_unix: i64, offset_secs: i64) -> ClaudeRead {
     let cred_path = home.join(".claude").join(".credentials.json");
-    let Ok(raw) = fs::read_to_string(&cred_path) else {
-        return ProviderUsage::unavailable(Provider::Claude, "Claude Code não autenticado");
-    };
-    let Ok(parsed) = serde_json::from_str::<ClaudeCredentialsFile>(&raw) else {
-        return ProviderUsage::unavailable(Provider::Claude, "Credenciais do Claude inválidas");
-    };
-    let Some(oauth) = parsed.claude_ai_oauth else {
-        return ProviderUsage::unavailable(Provider::Claude, "Login OAuth do Claude ausente");
+    let Some(oauth) = fs::read_to_string(&cred_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ClaudeCredentialsFile>(&raw).ok())
+        .and_then(|parsed| parsed.claude_ai_oauth)
+    else {
+        return ClaudeRead::SignIn;
     };
     let plan = oauth
         .subscription_type
         .as_deref()
         .map(format_plan_name)
         .filter(|s| !s.is_empty());
-
     let Some(token) = oauth.access_token.filter(|t| !t.trim().is_empty()) else {
-        return ProviderUsage {
-            provider: Provider::Claude,
-            plan,
-            metrics: Vec::new(),
-            status_note: Some("Token do Claude ausente".to_string()),
-        };
+        return ClaudeRead::SignIn;
     };
-
-    if let Some(exp_ms) = oauth.expires_at
-        && exp_ms / 1000 <= now_unix
-    {
-        return ProviderUsage {
-            provider: Provider::Claude,
-            plan,
-            metrics: Vec::new(),
-            status_note: Some("Sessão expirada — abra o Claude Code".to_string()),
-        };
+    if oauth.expires_at.is_some_and(|ms| ms / 1000 <= now_unix) {
+        return ClaudeRead::SignIn;
     }
-
     match fetch_claude_usage_json(&token) {
-        Ok(body) => parse_claude_usage_response(&body, plan, now_unix, offset_secs),
-        Err(note) => ProviderUsage {
-            provider: Provider::Claude,
-            plan,
-            metrics: Vec::new(),
-            status_note: Some(note),
-        },
+        Ok(body) => {
+            let usage = parse_claude_usage_response(&body, plan, now_unix, offset_secs);
+            match usage.status_note {
+                Some(note) if usage.metrics.is_empty() => ClaudeRead::Failed(note),
+                _ => ClaudeRead::Usage(usage),
+            }
+        }
+        Err(note) if note == CLAUDE_UNAUTHORIZED => ClaudeRead::SignIn,
+        Err(note) => ClaudeRead::Failed(note),
+    }
+}
+
+fn collect_claude(home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
+    match read_claude(home, now_unix, offset_secs) {
+        ClaudeRead::Usage(usage) => usage,
+        ClaudeRead::SignIn => ProviderUsage::unavailable(Provider::Claude, CLAUDE_SIGN_IN_NOTE),
+        ClaudeRead::Failed(note) => ProviderUsage::unavailable(Provider::Claude, note),
     }
 }
 
@@ -328,7 +341,7 @@ fn fetch_claude_usage_json(access_token: &str) -> Result<String, String> {
             std::ptr::null_mut(),
         );
         if status_code == 401 || status_code == 403 {
-            return Err("Sessão expirada — abra o Claude Code".to_string());
+            return Err(CLAUDE_UNAUTHORIZED.to_string());
         }
         if status_code == 429 {
             return Err("Limite temporário de consulta (429)".to_string());
@@ -372,7 +385,9 @@ fn fetch_claude_usage_json(_access_token: &str) -> Result<String, String> {
     Err("Coleta HTTP disponível apenas no Windows".to_string())
 }
 
-// ---------- Codex Collector (100% local session rollout JSONL) ----------
+// ---------- Codex local fallback (session rollout JSONL) ----------
+// The live read goes through the official CLI (`codex.rs`). These files only hold the
+// limits from the last turn, and newer CLIs keep sessions elsewhere.
 
 #[derive(Debug, Deserialize)]
 struct CodexRolloutLine {
@@ -385,30 +400,45 @@ struct CodexRolloutPayload {
     rate_limits: Option<CodexRateLimits>,
 }
 
+/// Rollout files use snake_case; the CLI's `account/rateLimits/read` uses camelCase.
 #[derive(Debug, Deserialize)]
-struct CodexRateLimits {
+pub struct CodexRateLimits {
     primary: Option<CodexBucket>,
     secondary: Option<CodexBucket>,
+    #[serde(alias = "planType")]
     plan_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct CodexBucket {
+    #[serde(alias = "usedPercent")]
     used_percent: f32,
+    #[serde(alias = "windowDurationMins")]
     window_minutes: Option<u32>,
+    #[serde(alias = "resetsAt")]
     resets_at: Option<i64>,
 }
 
-fn collect_codex(home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
-    let sessions_root = home.join(".codex").join("sessions");
+/// A session file older than the five-hour window cannot tell the current limits.
+const CODEX_FILE_MAX_AGE_SECS: i64 = 5 * 3600;
+pub const CODEX_LOCAL_NOTE: &str = "Dados do último uso do Codex neste PC";
+
+fn collect_codex(codex_home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
+    let sessions_root = codex_home.join("sessions");
     let mut files = Vec::new();
     collect_jsonl_files(&sessions_root, &mut files);
     files.sort_by_key(|a| std::cmp::Reverse(a.1));
 
-    for (path, _) in files.into_iter().take(12) {
+    let fresh = |mtime: &SystemTime| {
+        mtime
+            .duration_since(UNIX_EPOCH)
+            .is_ok_and(|d| now_unix - d.as_secs() as i64 <= CODEX_FILE_MAX_AGE_SECS)
+    };
+    for (path, _) in files.into_iter().take_while(|(_, m)| fresh(m)).take(12) {
         if let Ok(content) = fs::read_to_string(&path)
-            && let Some(usage) = parse_codex_rollout_jsonl(&content, now_unix, offset_secs)
+            && let Some(mut usage) = parse_codex_rollout_jsonl(&content, now_unix, offset_secs)
         {
+            usage.status_note = Some(CODEX_LOCAL_NOTE.into());
             return usage;
         }
     }
@@ -452,62 +482,66 @@ pub fn parse_codex_rollout_jsonl(
         else {
             continue;
         };
-
-        let plan = rl
-            .plan_type
-            .as_deref()
-            .map(format_plan_name)
-            .filter(|s| !s.is_empty());
-
-        let mut metrics = Vec::new();
-        if let Some(primary) = rl.primary {
-            let (label, short) = match primary.window_minutes {
-                Some(300) | None => ("Sessão de 5 horas".to_string(), "sessão".to_string()),
-                Some(mins) if mins % 60 == 0 => (
-                    format!("Sessão de {} horas", mins / 60),
-                    "sessão".to_string(),
-                ),
-                Some(mins) => (format!("Janela ({mins} min)"), "sessão".to_string()),
-            };
-            let (pct, reset) = match primary.resets_at {
-                Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
-                Some(ts) => (
-                    primary.used_percent,
-                    format_reset_timestamp(ts, now_unix, offset_secs),
-                ),
-                None => (primary.used_percent, "Em andamento".to_string()),
-            };
-            metrics.push(LimitMetric::new(label, short, pct, reset));
-        }
-        if let Some(secondary) = rl.secondary {
-            let (label, short) = match secondary.window_minutes {
-                Some(10_080) | None => ("Semanal".to_string(), "semanal".to_string()),
-                Some(mins) if mins % 1_440 == 0 => {
-                    (format!("{} dias", mins / 1_440), "semanal".to_string())
-                }
-                Some(mins) => (format!("Janela ({mins} min)"), "semanal".to_string()),
-            };
-            let (pct, reset) = match secondary.resets_at {
-                Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
-                Some(ts) => (
-                    secondary.used_percent,
-                    format_reset_timestamp(ts, now_unix, offset_secs),
-                ),
-                None => (secondary.used_percent, "Em andamento".to_string()),
-            };
-            metrics.push(LimitMetric::new(label, short, pct, reset));
-        }
-
-        if !metrics.is_empty() {
-            return Some(ProviderUsage {
-                provider: Provider::Codex,
-                plan,
-                metrics,
-                status_note: None,
-            });
+        if let Some(usage) = codex_usage(rl, now_unix, offset_secs) {
+            return Some(usage);
         }
     }
     None
+}
+
+/// Turns one Codex rate-limit snapshot into the cat's metrics. `None` when it has no window.
+pub fn codex_usage(rl: CodexRateLimits, now_unix: i64, offset_secs: i64) -> Option<ProviderUsage> {
+    let plan = rl
+        .plan_type
+        .as_deref()
+        .map(format_plan_name)
+        .filter(|s| !s.is_empty());
+
+    let mut metrics = Vec::new();
+    if let Some(primary) = rl.primary {
+        let (label, short) = match primary.window_minutes {
+            Some(300) | None => ("Sessão de 5 horas".to_string(), "sessão".to_string()),
+            Some(mins) if mins % 60 == 0 => (
+                format!("Sessão de {} horas", mins / 60),
+                "sessão".to_string(),
+            ),
+            Some(mins) => (format!("Janela ({mins} min)"), "sessão".to_string()),
+        };
+        let (pct, reset) = match primary.resets_at {
+            Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
+            Some(ts) => (
+                primary.used_percent,
+                format_reset_timestamp(ts, now_unix, offset_secs),
+            ),
+            None => (primary.used_percent, "Em andamento".to_string()),
+        };
+        metrics.push(LimitMetric::new(label, short, pct, reset));
+    }
+    if let Some(secondary) = rl.secondary {
+        let (label, short) = match secondary.window_minutes {
+            Some(10_080) | None => ("Semanal".to_string(), "semanal".to_string()),
+            Some(mins) if mins % 1_440 == 0 => {
+                (format!("{} dias", mins / 1_440), "semanal".to_string())
+            }
+            Some(mins) => (format!("Janela ({mins} min)"), "semanal".to_string()),
+        };
+        let (pct, reset) = match secondary.resets_at {
+            Some(ts) if ts <= now_unix => (0.0, "Janela resetada".to_string()),
+            Some(ts) => (
+                secondary.used_percent,
+                format_reset_timestamp(ts, now_unix, offset_secs),
+            ),
+            None => (secondary.used_percent, "Em andamento".to_string()),
+        };
+        metrics.push(LimitMetric::new(label, short, pct, reset));
+    }
+
+    (!metrics.is_empty()).then_some(ProviderUsage {
+        provider: Provider::Codex,
+        plan,
+        metrics,
+        status_note: None,
+    })
 }
 
 // ---------- Antigravity CLI and manual snapshots ----------
@@ -851,6 +885,32 @@ mod tests {
     }
 
     #[test]
+    fn codex_session_files_only_count_while_their_window_can_be_current() {
+        let dir = std::env::temp_dir().join(format!("tokenkitty-codex-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let day = dir.join("sessions").join("2026").join("12").join("14");
+        fs::create_dir_all(&day).unwrap();
+        let file = day.join("rollout.jsonl");
+        fs::write(&file, "{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":20,\"window_minutes\":300,\"resets_at\":4000000000},\"secondary\":{\"used_percent\":30,\"window_minutes\":10080,\"resets_at\":4000000000}}}}\n").unwrap();
+        let written = fs::metadata(&file)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+
+        let recent = collect_codex(&dir, written + 60, 0);
+        assert_eq!(recent.metrics.len(), 2);
+        // Copied from a file, never presented as a live read.
+        assert_eq!(recent.status_note.as_deref(), Some(CODEX_LOCAL_NOTE));
+
+        let old = collect_codex(&dir, written + CODEX_FILE_MAX_AGE_SECS + 60, 0);
+        assert!(old.metrics.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn gemini_reports_both_windows_without_assuming_a_plan() {
         let raw = r#"{"command":{"status":"success","data":{"groups":[
             {"display_name":"Gemini Models","buckets":[
@@ -865,6 +925,31 @@ mod tests {
         assert_eq!(usage.metrics[1].label, "Gemini (Semanal)");
         assert_eq!(usage.metrics[1].rounded_percent(usage.provider), 81);
         assert!(usage.plan.is_none());
+    }
+
+    #[test]
+    fn claude_without_a_usable_login_asks_to_sign_in() {
+        let home = std::env::temp_dir().join(format!("tokenkitty-claude-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let now = 1_797_170_000;
+        assert_eq!(read_claude(&home, now, 0), ClaudeRead::SignIn);
+
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let cred = home.join(".claude/.credentials.json");
+        for file in [
+            "not json",
+            "{}",
+            r#"{"claudeAiOauth":{"subscriptionType":"pro"}}"#,
+            r#"{"claudeAiOauth":{"accessToken":"  ","subscriptionType":"pro"}}"#,
+            // Synthetic token that expired before `now`, so no request is made.
+            r#"{"claudeAiOauth":{"accessToken":"test-token","expiresAt":1797160000000}}"#,
+        ] {
+            fs::write(&cred, file).unwrap();
+            assert_eq!(read_claude(&home, now, 0), ClaudeRead::SignIn, "{file}");
+        }
+        let usage = collect_claude(&home, now, 0);
+        assert_eq!(usage.status_note.as_deref(), Some(CLAUDE_SIGN_IN_NOTE));
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

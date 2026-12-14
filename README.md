@@ -29,27 +29,68 @@ Dê um nome pro gato e escolha uma das 7 raças, ou qualquer outra cor:
 
 *As imagens são mockups do design.*
 
-## Baixar e instalar
+## Instalar
 
-1. Abra a página de [Releases](../../releases/latest).
-2. Baixe `tokenkitty-windows-x64.zip` e extraia em uma pasta sua
-   (por exemplo `%LOCALAPPDATA%\Programs\TokenKitty`).
-3. Rode `tokenkitty.exe`. Os provedores que já estão logados neste PC
-   se conectam sozinhos. Para conectar ou desconectar os outros, clique com o
-   botão direito no ícone da bandeja e escolha **Gerenciar provedores…**.
-
-O executável ainda não é assinado, então o Windows SmartScreen pode avisar
-"O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**.
-
-Para iniciar junto com o Windows, clique com o botão direito no ícone da bandeja
-e marque **Iniciar com o Windows**.
+O jeito recomendado é compilar o TokenKitty no seu próprio PC, a partir do
+seu fork.
 
 ### Requisitos
 
 - Windows 10 ou 11 (x64).
+- [Rust](https://rustup.rs) estável. Na instalação, aceite instalar o Visual
+  Studio Build Tools com **Desenvolvimento para desktop com C++**: o Rust usa
+  o linker da Microsoft.
+- [Git](https://git-scm.com).
 - Para cada provedor, a ferramenta oficial já logada neste PC
-  (Claude Code, Codex CLI ou Antigravity). O TokenKitty só lê os dados locais
-  dessas ferramentas e consulta os limites da conta ativa a cada 3 minutos.
+  (Claude Code, Codex CLI ou Antigravity). O TokenKitty atualiza os limites
+  da conta ativa a cada 3 minutos.
+
+### Passo a passo
+
+1. Faça um fork deste repositório no GitHub (botão **Fork**).
+2. Clone o seu fork e compile:
+
+   ```powershell
+   git clone https://github.com/<seu-usuario>/TokenKitty.git
+   cd TokenKitty
+   cargo build --release
+   ```
+
+3. Copie o executável para uma pasta fixa e rode a partir dela. Assim uma
+   nova compilação não esbarra no gato que está rodando, e o início automático
+   aponta sempre para o mesmo lugar:
+
+   ```powershell
+   $dest = "$env:LOCALAPPDATA\Programs\TokenKitty"
+   New-Item -ItemType Directory -Force $dest | Out-Null
+   Copy-Item .\target\release\tokenkitty.exe $dest
+   & "$dest\tokenkitty.exe"
+   ```
+
+4. Os provedores que já estão logados neste PC se conectam sozinhos. Para
+   conectar ou desconectar os outros, clique com o botão direito no ícone da
+   bandeja e escolha **Gerenciar provedores…**.
+5. Para iniciar junto com o Windows, clique com o botão direito no ícone da
+   bandeja e marque **Iniciar com o Windows**.
+
+Para atualizar, sincronize o seu fork no GitHub (**Sync fork**), rode
+`git pull`, feche o gato (**Sair** na bandeja), compile de novo e repita o
+passo 3.
+
+### Executável pronto (Releases)
+
+Cada versão também tem um `tokenkitty-windows-x64.zip` na página de
+[Releases](https://github.com/EnzoBonomi01/TokenKitty/releases/latest), mas o
+executável não é assinado. Por isso:
+
+- Com o **Controle Inteligente de Aplicativos** do Windows 11 ativado, o
+  Windows pode bloquear o TokenKitty sem oferecer como liberar só ele. Se isso
+  acontecer, para usar o executável pronto é preciso desativar essa proteção em **Segurança do
+  Windows → Controle de aplicativos e do navegador → Configurações do Controle
+  Inteligente de Aplicativos**. Isso vale para todos os programas do PC, então
+  avalie antes. Essa proteção também pode bloquear a compilação local.
+- Com ela desativada, o SmartScreen ainda pode avisar "O Windows protegeu o
+  computador". Clique em **Mais informações → Executar assim mesmo**.
 
 ## Onde ficam os dados
 
@@ -59,16 +100,7 @@ e marque **Iniciar com o Windows**.
 Quem usava a versão antiga (Limitten) tem as pastas migradas automaticamente
 na primeira execução.
 
-## Compilar a partir do código
-
-Precisa do [Rust](https://rustup.rs) estável (edição 2024).
-
-```powershell
-git clone https://github.com/EnzoBonomi01/tokenkitty.git
-cd tokenkitty
-cargo build --release
-.\target\release\tokenkitty.exe
-```
+## Desenvolvimento
 
 Flags úteis para desenvolvimento: `--demo`, `--show-popup`, `--welcome`,
 `--customize`, `--breed <raça>`.

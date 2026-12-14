@@ -248,9 +248,17 @@ pub fn render(
                     "O gato precisa do Antigravity CLI oficial do Google. Instalar uma cópia para o TokenKitty neste PC? O download é de cerca de 300 MB.",
                     "Instalar e continuar",
                 ),
+                Issue::Login if *p == Provider::Claude => (
+                    "Entre com sua conta claude.ai (Pro ou Max) no navegador. Assim que o login terminar, o gato vai buscar seus limites.",
+                    "Entrar com Claude ↗",
+                ),
                 Issue::Login => (
                     "Escolha sua conta Google no navegador. Assim que você entrar no Antigravity, o gato vai buscar seus limites.",
                     "Continuar com Google ↗",
+                ),
+                Issue::OtherAccount => (
+                    "O Claude Code deste PC usa uma chave de API ou outro provedor, sem os limites de 5 horas e semanal. Entre com sua conta claude.ai (Pro ou Max).",
+                    "Entrar com Claude ↗",
                 ),
                 Issue::Retry(note) => (note.as_str(), "Tentar novamente"),
             };

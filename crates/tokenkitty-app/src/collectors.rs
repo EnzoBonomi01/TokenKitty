@@ -140,51 +140,56 @@ struct ClaudeUsageBucket {
     resets_at: Option<String>,
 }
 
-fn collect_claude(home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
+/// The result of reading the Claude Code login on this PC.
+#[derive(Debug, PartialEq)]
+pub enum ClaudeRead {
+    Usage(ProviderUsage),
+    /// No usable claude.ai login: no file, no OAuth block, no token, expired or rejected.
+    SignIn,
+    Failed(String),
+}
+
+pub const CLAUDE_SIGN_IN_NOTE: &str = "Entre no Claude Code com sua conta claude.ai";
+const CLAUDE_UNAUTHORIZED: &str = "unauthorized";
+
+pub fn read_claude(home: &Path, now_unix: i64, offset_secs: i64) -> ClaudeRead {
     let cred_path = home.join(".claude").join(".credentials.json");
-    let Ok(raw) = fs::read_to_string(&cred_path) else {
-        return ProviderUsage::unavailable(Provider::Claude, "Claude Code não autenticado");
-    };
-    let Ok(parsed) = serde_json::from_str::<ClaudeCredentialsFile>(&raw) else {
-        return ProviderUsage::unavailable(Provider::Claude, "Credenciais do Claude inválidas");
-    };
-    let Some(oauth) = parsed.claude_ai_oauth else {
-        return ProviderUsage::unavailable(Provider::Claude, "Login OAuth do Claude ausente");
+    let Some(oauth) = fs::read_to_string(&cred_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ClaudeCredentialsFile>(&raw).ok())
+        .and_then(|parsed| parsed.claude_ai_oauth)
+    else {
+        return ClaudeRead::SignIn;
     };
     let plan = oauth
         .subscription_type
         .as_deref()
         .map(format_plan_name)
         .filter(|s| !s.is_empty());
-
     let Some(token) = oauth.access_token.filter(|t| !t.trim().is_empty()) else {
-        return ProviderUsage {
-            provider: Provider::Claude,
-            plan,
-            metrics: Vec::new(),
-            status_note: Some("Token do Claude ausente".to_string()),
-        };
+        return ClaudeRead::SignIn;
     };
-
-    if let Some(exp_ms) = oauth.expires_at
-        && exp_ms / 1000 <= now_unix
-    {
-        return ProviderUsage {
-            provider: Provider::Claude,
-            plan,
-            metrics: Vec::new(),
-            status_note: Some("Sessão expirada — abra o Claude Code".to_string()),
-        };
+    if oauth.expires_at.is_some_and(|ms| ms / 1000 <= now_unix) {
+        return ClaudeRead::SignIn;
     }
-
     match fetch_claude_usage_json(&token) {
-        Ok(body) => parse_claude_usage_response(&body, plan, now_unix, offset_secs),
-        Err(note) => ProviderUsage {
-            provider: Provider::Claude,
-            plan,
-            metrics: Vec::new(),
-            status_note: Some(note),
-        },
+        Ok(body) => {
+            let usage = parse_claude_usage_response(&body, plan, now_unix, offset_secs);
+            match usage.status_note {
+                Some(note) if usage.metrics.is_empty() => ClaudeRead::Failed(note),
+                _ => ClaudeRead::Usage(usage),
+            }
+        }
+        Err(note) if note == CLAUDE_UNAUTHORIZED => ClaudeRead::SignIn,
+        Err(note) => ClaudeRead::Failed(note),
+    }
+}
+
+fn collect_claude(home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
+    match read_claude(home, now_unix, offset_secs) {
+        ClaudeRead::Usage(usage) => usage,
+        ClaudeRead::SignIn => ProviderUsage::unavailable(Provider::Claude, CLAUDE_SIGN_IN_NOTE),
+        ClaudeRead::Failed(note) => ProviderUsage::unavailable(Provider::Claude, note),
     }
 }
 
@@ -328,7 +333,7 @@ fn fetch_claude_usage_json(access_token: &str) -> Result<String, String> {
             std::ptr::null_mut(),
         );
         if status_code == 401 || status_code == 403 {
-            return Err("Sessão expirada — abra o Claude Code".to_string());
+            return Err(CLAUDE_UNAUTHORIZED.to_string());
         }
         if status_code == 429 {
             return Err("Limite temporário de consulta (429)".to_string());
@@ -865,6 +870,31 @@ mod tests {
         assert_eq!(usage.metrics[1].label, "Gemini (Semanal)");
         assert_eq!(usage.metrics[1].rounded_percent(usage.provider), 81);
         assert!(usage.plan.is_none());
+    }
+
+    #[test]
+    fn claude_without_a_usable_login_asks_to_sign_in() {
+        let home = std::env::temp_dir().join(format!("tokenkitty-claude-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let now = 1_797_170_000;
+        assert_eq!(read_claude(&home, now, 0), ClaudeRead::SignIn);
+
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let cred = home.join(".claude/.credentials.json");
+        for file in [
+            "not json",
+            "{}",
+            r#"{"claudeAiOauth":{"subscriptionType":"pro"}}"#,
+            r#"{"claudeAiOauth":{"accessToken":"  ","subscriptionType":"pro"}}"#,
+            // Synthetic token that expired before `now`, so no request is made.
+            r#"{"claudeAiOauth":{"accessToken":"test-token","expiresAt":1797160000000}}"#,
+        ] {
+            fs::write(&cred, file).unwrap();
+            assert_eq!(read_claude(&home, now, 0), ClaudeRead::SignIn, "{file}");
+        }
+        let usage = collect_claude(&home, now, 0);
+        assert_eq!(usage.status_note.as_deref(), Some(CLAUDE_SIGN_IN_NOTE));
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

@@ -160,6 +160,8 @@ impl Monitor {
         let handle = std::thread::spawn(move || {
             if provider == Provider::Antigravity && !manual {
                 agy::collect(action, &weak, &shared)
+            } else if provider == Provider::Claude {
+                crate::claude::collect(action, &weak, &shared)
             } else {
                 shared.set(Step::Usage);
                 let usage = collect_local(provider);
@@ -305,6 +307,7 @@ impl Monitor {
                         match issue {
                             Issue::Install => "CLI indisponível · reconecte o Antigravity".into(),
                             Issue::Login => "Sessão expirada · conecte novamente".into(),
+                            Issue::OtherAccount => "Conta sem plano · conecte novamente".into(),
                             Issue::Retry(note) if note.chars().count() <= 44 => note,
                             Issue::Retry(_) => "Falha na leitura · verifique em Provedores".into(),
                         },

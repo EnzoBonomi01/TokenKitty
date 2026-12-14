@@ -19,6 +19,9 @@ pub enum Action {
 pub enum Issue {
     Install,
     Login,
+    /// Signed in with an account whose plan limits the provider does not expose
+    /// (an API key, for example). Signing in with the plan account fixes it.
+    OtherAccount,
     Retry(String),
 }
 
@@ -141,7 +144,7 @@ impl Progress {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stop {
+pub(crate) enum Stop {
     Spawn,
     Timeout,
     Cancelled,
@@ -195,7 +198,7 @@ fn stopped(step: Step, stop: Stop) -> Issue {
 // Closing the connection dialog drops the owner. Never leave a login blocking the UI
 // or the three-minute refresh loop. Drain pipes concurrently so larger replies work.
 // With `progress`, each stdout line advances it while the command still runs.
-fn run(
+pub(crate) fn run(
     exe: &Path,
     args: &[&str],
     seconds: u64,

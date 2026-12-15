@@ -29,14 +29,18 @@ up and falls asleep when a limit runs out. Windows only, written in Rust.
 
 ## Checks
 
-Run these before opening a pull request. CI runs the same commands.
+Run `bash scripts/test-isolated.sh` from Git Bash with Docker Desktop in Linux
+container mode. This runs the portable tests in a disposable container.
+Windows CI runs the full checks below on a fresh runner.
 
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo build --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --locked
 ```
 
-Useful flags for manual testing: `--demo`, `--show-popup`, `--welcome`,
-`--customize`, `--breed <breed>`.
+Test native UI only in a disposable Windows VM with a clean user profile.
+Use `--demo` and capture only the app window there. Never use the contributor's
+desktop, keyboard, mouse or signed-in accounts for verification. If isolation
+is unavailable, report the check as pending and do not retry on the host.

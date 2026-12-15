@@ -57,27 +57,56 @@ Se aparecer "O Windows protegeu o computador" (SmartScreen), clique em
 
 ### Opção 2: compilar a partir do seu fork
 
-Requisitos:
+1. Instale o [Git](https://git-scm.com). Depois, baixe o `rustup-init.exe`
+   (x64) na [página do Rust](https://rust-lang.org/tools/install/) e execute-o
+   com as opções padrão. Ele instala o Rust e o **Cargo**, que compila o
+   projeto. Se solicitado, instale as ferramentas do Visual Studio para
+   **Desenvolvimento para desktop com C++**.
 
-- [Rust](https://rustup.rs) estável. Na instalação, aceite instalar o Visual
-  Studio Build Tools com **Desenvolvimento para desktop com C++**: o Rust usa
-  o linker da Microsoft.
-- [Git](https://git-scm.com).
+2. **Feche todas as janelas do Windows Terminal e do PowerShell.** Abra o
+   PowerShell de novo pelo menu Iniciar e confira se os dois comandos mostram
+   as versões instaladas.
 
-Passo a passo:
+   ```powershell
+   git --version
+   cargo --version
+   ```
 
-1. Faça um fork deste repositório no GitHub (botão **Fork**).
-2. Clone o seu fork e compile:
+   Se aparecer **“O termo 'cargo' não é reconhecido”**, verifique se o Cargo
+   está na pasta padrão.
+
+   ```powershell
+   Test-Path "$HOME\.cargo\bin\cargo.exe"
+   ```
+
+   - `False` — volte ao passo 1, conclua a instalação do Rust e repita o passo 2.
+   - `True` — o Cargo está instalado. Adicione a pasta ao `PATH` só nesta
+     janela e confira a versão novamente.
+
+     ```powershell
+     $env:Path = "$HOME\.cargo\bin;$env:Path"
+     cargo --version
+     ```
+
+3. Quando as duas versões aparecerem, continue no mesmo PowerShell.
+   **Se já clonou o projeto**, use `Set-Location "caminho da pasta do projeto"`
+   com o caminho da sua pasta e vá para o passo 4. Caso contrário, clique em
+   **Fork** no GitHub e clone o fork trocando `<seu-usuario>` pelo seu usuário.
 
    ```powershell
    git clone https://github.com/<seu-usuario>/TokenKitty.git
-   cd TokenKitty
+   Set-Location TokenKitty
+   ```
+
+4. Na pasta do projeto, onde fica o `Cargo.toml`, compile o TokenKitty.
+
+   ```powershell
    cargo build --release
    ```
 
-3. Copie o executável para uma pasta fixa e rode a partir dela. Assim uma
+5. Copie o executável para uma pasta fixa e rode a partir dela. Assim uma
    nova compilação não esbarra no gato que está rodando, e o início automático
-   aponta sempre para o mesmo lugar:
+   aponta sempre para o mesmo lugar.
 
    ```powershell
    $dest = "$env:LOCALAPPDATA\Programs\TokenKitty"
@@ -86,9 +115,11 @@ Passo a passo:
    & "$dest\tokenkitty.exe"
    ```
 
-Para atualizar, sincronize o seu fork no GitHub (**Sync fork**), rode
-`git pull`, feche o gato (**Sair** na bandeja), compile de novo e repita o
-passo 3.
+Para atualizar, sincronize o seu fork no GitHub (**Sync fork**) e rode
+`git pull` na pasta do projeto. Confira a versão com `cargo --version`.
+Se o PowerShell não reconhecer o comando, repita o ajuste do `PATH` do
+passo 2 nessa janela. Feche o gato (**Sair** na bandeja) e repita os
+passos 4 e 5.
 
 O Controle Inteligente de Aplicativos também pode bloquear a compilação local.
 Se isso acontecer, vale a mesma orientação da opção 1.

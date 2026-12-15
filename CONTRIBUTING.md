@@ -9,14 +9,26 @@ Obrigado pelo interesse! Issues e pull requests são bem-vindos.
 - Para mudanças maiores (nova raça, novo provedor, novo comportamento), abra
   uma issue antes para combinar a ideia.
 
-## Ambiente
+## Testes locais
 
-Precisa do Windows 10 ou 11 e do [Rust](https://rustup.rs) estável
-(edição 2024).
+Use o Docker Desktop no modo de contêineres Linux e execute o script pelo Git Bash.
 
-```powershell
+```bash
 git clone https://github.com/EnzoBonomi01/tokenkitty.git
 cd tokenkitty
+bash scripts/test-isolated.sh
+```
+
+O script copia o código atual para um contêiner descartável e roda os
+testes portáteis sem montar sua pasta de trabalho. O GitHub Actions verifica
+a formatação, o Clippy, os testes e a compilação no Windows.
+
+## Interface do Windows
+
+Use uma máquina virtual descartável com Windows 10 ou 11, perfil limpo e
+[Rust](https://rustup.rs) estável. Dentro da VM, na pasta do projeto, rode
+
+```powershell
 cargo run -p tokenkitty -- --demo
 ```
 
@@ -28,15 +40,9 @@ Outras flags úteis: `--show-popup`, `--welcome`, `--customize`,
 
 1. Crie uma branch a partir da `main`.
 2. Mantenha o PR focado em uma mudança só.
-3. Rode as verificações (o CI roda as mesmas):
-
-   ```powershell
-   cargo fmt --all -- --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace
-   ```
-
-4. Para mudanças visuais, inclua um print ou GIF do gato ou da janela.
+3. Rode os testes isolados e indique qualquer verificação pendente.
+4. Para mudanças visuais, capture somente a janela do app dentro da VM.
+   Se faltar o ambiente isolado, deixe essa etapa pendente.
 5. Nunca coloque tokens, credenciais ou dados reais da sua conta em testes,
    prints ou logs.
 

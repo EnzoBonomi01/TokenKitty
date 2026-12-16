@@ -222,6 +222,8 @@ mod imp {
         work_area: RectI,
         actor: CatActor,
         snapshot: UsageSnapshot,
+        /// Snapshot filtered for popup display, tray tooltip and cat tiredness.
+        display_snapshot: UsageSnapshot,
         current_frame: SpriteFrame,
         /// Pixels that count as "on the cat". A sitting cat keeps its standing silhouette too,
         /// so the pointer that made it sit stays on it.
@@ -486,11 +488,16 @@ mod imp {
         } else {
             UsageSnapshot::loading(config.providers.unwrap_or_default())
         };
+        let display_snapshot = if opts.demo {
+            snapshot.clone()
+        } else {
+            snapshot.for_display(config.providers.unwrap_or_default())
+        };
         if opts.show_popup_on_start {
             actor.state = CatState::Idle;
         }
 
-        let initial_sprite_id = actor.current_sprite(snapshot.tiredness());
+        let initial_sprite_id = actor.current_sprite(display_snapshot.tiredness());
         let initial_flip = actor.flip_horizontal();
         let initial_frame = SpriteFrame::render(config.coat(), initial_sprite_id, initial_flip);
         let initial_hit_frame = hit_area(
@@ -531,13 +538,22 @@ mod imp {
                 None,
             )?;
 
-            let _ = init_popup_window(snapshot.clone(), hwnd, popup_cat(&config), !opts.demo);
+            let _ = init_popup_window(
+                display_snapshot.clone(),
+                hwnd,
+                popup_cat(&config),
+                !opts.demo,
+            );
             let manager = if opts.demo {
                 None
             } else {
                 Some(setup::create(hwnd)?)
             };
-            let tray = TrayController::new(hwnd, config.coat(), &tray_tooltip(&config, &snapshot));
+            let tray = TrayController::new(
+                hwnd,
+                config.coat(),
+                &tray_tooltip(&config, &display_snapshot),
+            );
 
             let mut monitor = Monitor::default();
             if !opts.demo {
@@ -582,6 +598,7 @@ mod imp {
                     work_area,
                     actor,
                     snapshot,
+                    display_snapshot,
                     current_frame: initial_frame,
                     hit_frame: initial_hit_frame,
                     last_sprite_id: initial_sprite_id,
@@ -857,7 +874,8 @@ mod imp {
         let data = APP.with(|cell| {
             let mut guard = cell.borrow_mut();
             let s = guard.as_mut()?;
-            let tooltip = tray_tooltip(&s.config, &s.snapshot);
+            s.display_snapshot = s.compute_display_snapshot();
+            let tooltip = tray_tooltip(&s.config, &s.display_snapshot);
             let coat = s.config.coat();
             if let Some(tray) = s.tray.as_mut() {
                 tray.update(coat, &tooltip);
@@ -866,7 +884,7 @@ mod imp {
                 s.hover_grace_ticks = 75;
                 s.popup_deferred = is_customize_open() && can_show_popup(s.hidden_for_fullscreen);
             }
-            Some((s.snapshot.clone(), s.setup?))
+            Some((s.display_snapshot.clone(), s.setup?))
         });
         if let Some((snapshot, window)) = data {
             update_popup_snapshot(snapshot);
@@ -923,6 +941,15 @@ mod imp {
     }
 
     impl AppState {
+        fn compute_display_snapshot(&self) -> UsageSnapshot {
+            if self.demo_mode {
+                self.snapshot.clone()
+            } else {
+                self.snapshot
+                    .for_display(self.config.providers.unwrap_or_default())
+            }
+        }
+
         fn set_frame(&mut self, coat: CatCoat, sprite_id: SpriteId, flip: bool) {
             self.current_frame = SpriteFrame::render(coat, sprite_id, flip);
             self.hit_frame = hit_area(&self.current_frame, coat, sprite_id, flip);
@@ -1002,10 +1029,10 @@ mod imp {
             s.config.set_coat(result.coat);
             save_config_if_not_demo(s);
             let coat = s.config.coat();
-            let sprite_id = s.actor.current_sprite(s.snapshot.tiredness());
+            let sprite_id = s.actor.current_sprite(s.display_snapshot.tiredness());
             let flip = s.actor.flip_horizontal();
             s.set_frame(coat, sprite_id, flip);
-            let tooltip = tray_tooltip(&s.config, &s.snapshot);
+            let tooltip = tray_tooltip(&s.config, &s.display_snapshot);
             if let Some(tray) = s.tray.as_mut() {
                 tray.update(coat, &tooltip);
             }
@@ -1163,7 +1190,7 @@ mod imp {
         s.actor.x = x_final;
         s.actor.y = y_final;
 
-        let sprite_id = s.actor.current_sprite(s.snapshot.tiredness());
+        let sprite_id = s.actor.current_sprite(s.display_snapshot.tiredness());
         let flip = s.actor.flip_horizontal();
         if sprite_id != s.last_sprite_id || flip != s.last_flip {
             s.set_frame(s.config.coat(), sprite_id, flip);
@@ -1195,7 +1222,7 @@ mod imp {
             } else {
                 s.actor.pet();
             }
-            let sprite_id = s.actor.current_sprite(s.snapshot.tiredness());
+            let sprite_id = s.actor.current_sprite(s.display_snapshot.tiredness());
             let flip = s.actor.flip_horizontal();
             s.set_frame(s.config.coat(), sprite_id, flip);
             present = Some((s.hwnd, s.actor.x, s.actor.y, s.current_frame.clone()));
@@ -1308,7 +1335,7 @@ mod imp {
 
             let prev_x = s.actor.x;
             let prev_y = s.actor.y;
-            let tiredness = s.snapshot.tiredness();
+            let tiredness = s.display_snapshot.tiredness();
             // The cat sits still while the welcome balloon points at it.
             s.actor
                 .tick(s.rail, tiredness, hovering_any || s.welcome_active);

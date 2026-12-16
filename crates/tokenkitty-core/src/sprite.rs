@@ -28,7 +28,7 @@ pub const fn scruff_anchor(flip_horizontal: bool) -> (i32, i32) {
     }
 }
 
-/// All 13 animation frames exported from Figma page `02 · Gato`.
+/// All 16 animation frames exported from Figma page `02 · Gato`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpriteId {
     Walk1,
@@ -44,10 +44,13 @@ pub enum SpriteId {
     Pet2,
     Held1,
     Held2,
+    SitNormal,
+    SitTired,
+    SitExhausted,
 }
 
 impl SpriteId {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::Walk1,
         Self::Walk2,
         Self::Walk3,
@@ -61,7 +64,22 @@ impl SpriteId {
         Self::Pet2,
         Self::Held1,
         Self::Held2,
+        Self::SitNormal,
+        Self::SitTired,
+        Self::SitExhausted,
     ];
+
+    /// The standing frame a sitting frame was drawn from, or the frame itself.
+    /// While the cat sits, hit-testing also covers this pose so the pointer that made it sit
+    /// does not fall on a pixel the sitting cat no longer covers.
+    pub const fn standing_pose(self) -> Self {
+        match self {
+            Self::SitNormal => Self::IdleNormal,
+            Self::SitTired => Self::IdleTired,
+            Self::SitExhausted => Self::IdleExhausted,
+            other => other,
+        }
+    }
 
     fn spans(self) -> &'static [(u8, u8, u8, u8)] {
         match self {
@@ -78,6 +96,9 @@ impl SpriteId {
             Self::Pet2 => sprites_data::PET_2,
             Self::Held1 => sprites_data::HELD_1,
             Self::Held2 => sprites_data::HELD_2,
+            Self::SitNormal => sprites_data::SIT_NORMAL,
+            Self::SitTired => sprites_data::SIT_TIRED,
+            Self::SitExhausted => sprites_data::SIT_EXHAUSTED,
         }
     }
 }
@@ -188,6 +209,17 @@ impl SpriteFrame {
         }
     }
 
+    /// Fills the transparent pixels of this frame with `below`. Used to widen the hit area.
+    pub fn over(&self, below: &Self) -> Self {
+        let pixels = self
+            .pixels
+            .iter()
+            .zip(&below.pixels)
+            .map(|(&top, &bottom)| if top.a > 0 { top } else { bottom })
+            .collect();
+        Self { pixels }
+    }
+
     /// Returns `true` when `(x, y)` hits a visible pixel on the cat sprite.
     pub fn hit_test(&self, x: i32, y: i32) -> bool {
         if x < 0 || y < 0 {
@@ -243,7 +275,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_13_sprites_render_non_empty_for_all_7_breeds() {
+    fn all_16_sprites_render_non_empty_for_all_7_breeds() {
         for breed in CatBreed::ALL {
             for sprite_id in SpriteId::ALL {
                 let frame = SpriteFrame::render(breed, sprite_id, false);
@@ -322,6 +354,80 @@ mod tests {
             let frame = SpriteFrame::render(CatCoat::Custom(lilac), sprite_id, false);
             assert!(frame.pixels().iter().filter(|p| p.a > 0).count() > 200);
             assert!(frame.pixels().contains(&lilac), "{sprite_id:?}");
+        }
+    }
+
+    fn lowest_visible_row(frame: &SpriteFrame) -> usize {
+        (0..SPRITE_SIZE)
+            .rev()
+            .find(|&y| (0..SPRITE_SIZE).any(|x| frame.hit_test(x as i32, y as i32)))
+            .expect("frame has visible pixels")
+    }
+
+    #[test]
+    fn sitting_frames_keep_the_idle_head_and_rest_on_the_taskbar() {
+        for sit in [
+            SpriteId::SitNormal,
+            SpriteId::SitTired,
+            SpriteId::SitExhausted,
+        ] {
+            let stand = sit.standing_pose();
+            assert_ne!(stand, sit);
+            for breed in CatBreed::ALL {
+                let sitting = SpriteFrame::render(breed, sit, false);
+                let standing = SpriteFrame::render(breed, stand, false);
+                // Three breeds draw IdleNormal from their own Figma card, not the shared head.
+                let exact_idle_card = stand == SpriteId::IdleNormal
+                    && matches!(
+                        breed,
+                        CatBreed::Tuxedo | CatBreed::Siamese | CatBreed::Calico
+                    );
+                // Above the neck the head is the idle head, so it does not jump when the cat sits.
+                if !exact_idle_card {
+                    for y in 0..=38 {
+                        for x in 33..SPRITE_SIZE {
+                            assert_eq!(
+                                sitting.get_pixel(x, y),
+                                standing.get_pixel(x, y),
+                                "{breed:?}/{sit:?} head pixel ({x}, {y})"
+                            );
+                        }
+                    }
+                }
+                // Paws on the same line as the standing cat (the exhausted tail dips 1px lower).
+                let paws = SpriteFrame::render(breed, SpriteId::IdleNormal, false);
+                assert_eq!(lowest_visible_row(&sitting), lowest_visible_row(&paws));
+            }
+        }
+    }
+
+    #[test]
+    fn standing_pose_maps_only_the_sitting_frames() {
+        assert_eq!(SpriteId::SitTired.standing_pose(), SpriteId::IdleTired);
+        assert_eq!(SpriteId::Walk2.standing_pose(), SpriteId::Walk2);
+        assert_eq!(SpriteId::Sleep1.standing_pose(), SpriteId::Sleep1);
+    }
+
+    #[test]
+    fn over_keeps_the_top_frame_and_adds_the_hit_area_below() {
+        let sitting = SpriteFrame::render(CatBreed::GrayTabby, SpriteId::SitNormal, false);
+        let standing = SpriteFrame::render(CatBreed::GrayTabby, SpriteId::IdleNormal, false);
+        let merged = sitting.over(&standing);
+        // The raised tail of the standing cat (x 5..9, y 26..40) is empty while sitting.
+        assert!(standing.hit_test(7, 30));
+        assert!(!sitting.hit_test(7, 30));
+        assert!(merged.hit_test(7, 30));
+        for y in 0..SPRITE_SIZE {
+            for x in 0..SPRITE_SIZE {
+                let (xi, yi) = (x as i32, y as i32);
+                assert_eq!(
+                    merged.hit_test(xi, yi),
+                    sitting.hit_test(xi, yi) || standing.hit_test(xi, yi)
+                );
+                if sitting.hit_test(xi, yi) {
+                    assert_eq!(merged.get_pixel(x, y), sitting.get_pixel(x, y));
+                }
+            }
         }
     }
 

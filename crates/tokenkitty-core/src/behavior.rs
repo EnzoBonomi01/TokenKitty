@@ -6,6 +6,8 @@ use crate::usage::TirednessLevel;
 pub enum CatState {
     Walking,
     Idle,
+    /// Sits still while the pointer rests on the cat or its popup.
+    Sitting,
     Petted,
     HeldByScruff,
     Falling,
@@ -158,7 +160,7 @@ impl CatActor {
                 }
                 return;
             }
-            CatState::Idle | CatState::Walking => {
+            CatState::Idle | CatState::Walking | CatState::Sitting => {
                 if tiredness == TirednessLevel::Sleeping {
                     self.state = CatState::Sleeping;
                     self.y = rail.cat_y();
@@ -167,12 +169,17 @@ impl CatActor {
             }
         }
 
-        // Pause walking cleanly while the user hovers over the cat / popup so clicking is effortless.
+        // The cat sits down while the user hovers over it or its popup, so clicking is effortless.
         if hover_paused {
-            self.state = CatState::Idle;
+            self.state = CatState::Sitting;
             self.y = rail.cat_y();
             self.x = rail.clamp_x(self.x);
             return;
+        }
+        if self.state == CatState::Sitting {
+            // Stand up and look around for a moment before walking again.
+            self.state = CatState::Idle;
+            self.phase_ticks_left = 20;
         }
 
         match self.state {
@@ -302,6 +309,12 @@ impl CatActor {
                 TirednessLevel::Exhausted => SpriteId::IdleExhausted,
                 TirednessLevel::Sleeping => SpriteId::Sleep1,
             },
+            CatState::Sitting => match tiredness {
+                TirednessLevel::Normal => SpriteId::SitNormal,
+                TirednessLevel::Tired => SpriteId::SitTired,
+                TirednessLevel::Exhausted => SpriteId::SitExhausted,
+                TirednessLevel::Sleeping => SpriteId::Sleep1,
+            },
             CatState::Sleeping => {
                 if (self.frame_tick / 12).is_multiple_of(2) {
                     SpriteId::Sleep1
@@ -396,6 +409,90 @@ mod tests {
         assert_eq!(cat.x, 900);
         assert_eq!(cat.y, 968);
         assert_eq!(cat.state, CatState::Idle);
+    }
+
+    const RAIL: TaskbarRail = TaskbarRail {
+        left: 0,
+        right: 1920,
+        taskbar_top: 1032,
+    };
+
+    #[test]
+    fn hovering_makes_the_cat_sit_still_and_leaving_lets_it_walk_again() {
+        let mut cat = CatActor::on_rail(RAIL, 500);
+        cat.tick(RAIL, TirednessLevel::Normal, false);
+        assert_eq!(cat.state, CatState::Walking);
+
+        cat.tick(RAIL, TirednessLevel::Normal, true);
+        assert_eq!(cat.state, CatState::Sitting);
+        assert_eq!(
+            cat.current_sprite(TirednessLevel::Normal),
+            SpriteId::SitNormal
+        );
+        let (x, y) = (cat.x, cat.y);
+        for _ in 0..200 {
+            cat.tick(RAIL, TirednessLevel::Normal, true);
+        }
+        assert_eq!((cat.state, cat.x, cat.y), (CatState::Sitting, x, y));
+
+        cat.tick(RAIL, TirednessLevel::Normal, false);
+        assert_eq!(cat.state, CatState::Idle);
+        assert_eq!(
+            cat.current_sprite(TirednessLevel::Normal),
+            SpriteId::IdleNormal
+        );
+        for _ in 0..20 {
+            cat.tick(RAIL, TirednessLevel::Normal, false);
+        }
+        assert_eq!(cat.state, CatState::Walking);
+    }
+
+    #[test]
+    fn sitting_cat_shows_the_face_of_its_tiredness() {
+        let mut cat = CatActor::on_rail(RAIL, 500);
+        cat.tick(RAIL, TirednessLevel::Tired, true);
+        assert_eq!(
+            cat.current_sprite(TirednessLevel::Normal),
+            SpriteId::SitNormal
+        );
+        assert_eq!(
+            cat.current_sprite(TirednessLevel::Tired),
+            SpriteId::SitTired
+        );
+        assert_eq!(
+            cat.current_sprite(TirednessLevel::Exhausted),
+            SpriteId::SitExhausted
+        );
+    }
+
+    #[test]
+    fn hovering_does_not_wake_a_sleeping_cat_and_a_limit_reset_wakes_it_sitting() {
+        let mut cat = CatActor::on_rail(RAIL, 500);
+        cat.tick(RAIL, TirednessLevel::Sleeping, false);
+        cat.tick(RAIL, TirednessLevel::Sleeping, true);
+        assert_eq!(cat.state, CatState::Sleeping);
+
+        cat.tick(RAIL, TirednessLevel::Normal, true);
+        assert_eq!(cat.state, CatState::Idle);
+        cat.tick(RAIL, TirednessLevel::Normal, true);
+        assert_eq!(cat.state, CatState::Sitting);
+
+        // A limit running out puts even a seated cat to sleep.
+        cat.tick(RAIL, TirednessLevel::Sleeping, true);
+        assert_eq!(cat.state, CatState::Sleeping);
+    }
+
+    #[test]
+    fn petting_a_seated_cat_plays_the_pet_animation_then_it_sits_again() {
+        let mut cat = CatActor::on_rail(RAIL, 500);
+        cat.tick(RAIL, TirednessLevel::Normal, true);
+        cat.pet();
+        cat.tick(RAIL, TirednessLevel::Normal, true);
+        assert_eq!(cat.state, CatState::Petted);
+        for _ in 0..40 {
+            cat.tick(RAIL, TirednessLevel::Normal, true);
+        }
+        assert_eq!(cat.state, CatState::Sitting);
     }
 
     #[test]

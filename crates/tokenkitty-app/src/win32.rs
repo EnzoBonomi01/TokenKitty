@@ -223,6 +223,9 @@ mod imp {
         actor: CatActor,
         snapshot: UsageSnapshot,
         current_frame: SpriteFrame,
+        /// Pixels that count as "on the cat". A sitting cat keeps its standing silhouette too,
+        /// so the pointer that made it sit stays on it.
+        hit_frame: SpriteFrame,
         last_sprite_id: SpriteId,
         last_flip: bool,
         last_coat: CatCoat,
@@ -490,6 +493,12 @@ mod imp {
         let initial_sprite_id = actor.current_sprite(snapshot.tiredness());
         let initial_flip = actor.flip_horizontal();
         let initial_frame = SpriteFrame::render(config.coat(), initial_sprite_id, initial_flip);
+        let initial_hit_frame = hit_area(
+            &initial_frame,
+            config.coat(),
+            initial_sprite_id,
+            initial_flip,
+        );
 
         unsafe {
             let hinstance = GetModuleHandleW(None)?;
@@ -574,6 +583,7 @@ mod imp {
                     actor,
                     snapshot,
                     current_frame: initial_frame,
+                    hit_frame: initial_hit_frame,
                     last_sprite_id: initial_sprite_id,
                     last_flip: initial_flip,
                     mouse_over_cat: false,
@@ -912,6 +922,30 @@ mod imp {
         Ok(())
     }
 
+    impl AppState {
+        fn set_frame(&mut self, coat: CatCoat, sprite_id: SpriteId, flip: bool) {
+            self.current_frame = SpriteFrame::render(coat, sprite_id, flip);
+            self.hit_frame = hit_area(&self.current_frame, coat, sprite_id, flip);
+            self.last_coat = coat;
+            self.last_sprite_id = sprite_id;
+            self.last_flip = flip;
+        }
+    }
+
+    fn hit_area(
+        frame: &SpriteFrame,
+        coat: CatCoat,
+        sprite_id: SpriteId,
+        flip: bool,
+    ) -> SpriteFrame {
+        let standing = sprite_id.standing_pose();
+        if standing == sprite_id {
+            frame.clone()
+        } else {
+            frame.over(&SpriteFrame::render(coat, standing, flip))
+        }
+    }
+
     fn save_config_if_not_demo(state: &AppState) {
         if !state.demo_mode {
             let _ = state.config.save_to(&state.config_path);
@@ -970,10 +1004,7 @@ mod imp {
             let coat = s.config.coat();
             let sprite_id = s.actor.current_sprite(s.snapshot.tiredness());
             let flip = s.actor.flip_horizontal();
-            s.current_frame = SpriteFrame::render(coat, sprite_id, flip);
-            s.last_coat = coat;
-            s.last_sprite_id = sprite_id;
-            s.last_flip = flip;
+            s.set_frame(coat, sprite_id, flip);
             let tooltip = tray_tooltip(&s.config, &s.snapshot);
             if let Some(tray) = s.tray.as_mut() {
                 tray.update(coat, &tooltip);
@@ -1135,9 +1166,7 @@ mod imp {
         let sprite_id = s.actor.current_sprite(s.snapshot.tiredness());
         let flip = s.actor.flip_horizontal();
         if sprite_id != s.last_sprite_id || flip != s.last_flip {
-            s.current_frame = SpriteFrame::render(s.config.coat(), sprite_id, flip);
-            s.last_sprite_id = sprite_id;
-            s.last_flip = flip;
+            s.set_frame(s.config.coat(), sprite_id, flip);
         }
         Some((s.hwnd, s.actor.x, s.actor.y, s.current_frame.clone()))
     }
@@ -1168,9 +1197,7 @@ mod imp {
             }
             let sprite_id = s.actor.current_sprite(s.snapshot.tiredness());
             let flip = s.actor.flip_horizontal();
-            s.current_frame = SpriteFrame::render(s.config.coat(), sprite_id, flip);
-            s.last_sprite_id = sprite_id;
-            s.last_flip = flip;
+            s.set_frame(s.config.coat(), sprite_id, flip);
             present = Some((s.hwnd, s.actor.x, s.actor.y, s.current_frame.clone()));
         });
         if let Some(hwnd) = restore_timer_hwnd {
@@ -1282,7 +1309,7 @@ mod imp {
             let prev_x = s.actor.x;
             let prev_y = s.actor.y;
             let tiredness = s.snapshot.tiredness();
-            // The cat stays put while the welcome balloon points at it.
+            // The cat sits still while the welcome balloon points at it.
             s.actor
                 .tick(s.rail, tiredness, hovering_any || s.welcome_active);
 
@@ -1293,10 +1320,7 @@ mod imp {
                 sprite_id != s.last_sprite_id || flip != s.last_flip || coat != s.last_coat;
 
             if frame_changed {
-                s.current_frame = SpriteFrame::render(coat, sprite_id, flip);
-                s.last_sprite_id = sprite_id;
-                s.last_flip = flip;
-                s.last_coat = coat;
+                s.set_frame(coat, sprite_id, flip);
             }
 
             if frame_changed || s.actor.x != prev_x || s.actor.y != prev_y {
@@ -1421,7 +1445,7 @@ mod imp {
                 let hit = APP.with(|cell| {
                     cell.borrow()
                         .as_ref()
-                        .is_some_and(|s| s.dragging || s.current_frame.hit_test(pt.x, pt.y))
+                        .is_some_and(|s| s.dragging || s.hit_frame.hit_test(pt.x, pt.y))
                 });
                 LRESULT(if hit {
                     HTCLIENT as isize

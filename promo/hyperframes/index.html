@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>TokenKitty · vídeo de 30 s</title>
+    <script src="assets/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: Inter; font-weight: 400; src: url(assets/fonts/inter-latin-400-normal.woff2) format("woff2"); }
+      @font-face { font-family: Inter; font-weight: 500; src: url(assets/fonts/inter-latin-500-normal.woff2) format("woff2"); }
+      @font-face { font-family: Inter; font-weight: 600; src: url(assets/fonts/inter-latin-600-normal.woff2) format("woff2"); }
+      @font-face { font-family: Inter; font-weight: 700; src: url(assets/fonts/inter-latin-700-normal.woff2) format("woff2"); }
+      @font-face { font-family: Inter; font-weight: 800; src: url(assets/fonts/inter-latin-800-normal.woff2) format("woff2"); }
+      @font-face { font-family: Inter; font-weight: 400; src: url(assets/fonts/inter-latin-ext-400-normal.woff2) format("woff2"); unicode-range: U+0100-02AF, U+1E00-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+      :root {
+        --surface: #202125;
+        --border: #34363c;
+        --chip: #2d2f35;
+        --text: #f1efe9;
+        --body: #d9d7d2;
+        --muted: #8b8f98;
+        --blue: #4c8dff;
+        --amber: #f0a92b;
+        --red: #ef5a5a;
+        --desk: radial-gradient(120% 90% at 18% 0%, #34406a 0%, #232a45 45%, #171a28 100%);
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #171a28; }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--desk);
+        font-family: Inter, sans-serif;
+        color: var(--text);
+      }
+      .clip { position: absolute; inset: 0; }
+      .scene { background: var(--desk); }
+      .pixel { image-rendering: pixelated; }
+
+      /* Taskbar: same geometry as the Remotion scene so the cut is seamless. */
+      .taskbar {
+        position: absolute; left: 0; right: 0; top: 1008px; height: 72px;
+        background: rgba(30, 31, 36, 0.96);
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        display: flex; align-items: center; justify-content: center; gap: 14px;
+      }
+      .taskbar .app { width: 44px; height: 44px; border-radius: 10px; background: #3a3d46; }
+      .taskbar .app:first-child { background: var(--blue); }
+      .tray {
+        position: absolute; right: 28px; display: flex; align-items: center; gap: 18px; color: var(--body);
+      }
+      .tray img { width: 28px; height: 28px; }
+      .clock { text-align: right; font-size: 15px; line-height: 1.35; padding: 4px 10px; font-variant-numeric: tabular-nums; }
+      .clock b { font-weight: 500; display: block; }
+      .clock span { color: var(--muted); }
+
+      /* Cats: every pose is preloaded; the timeline shows one at a time. */
+      .cat { position: absolute; width: 192px; height: 192px; }
+      .cat img { position: absolute; inset: 0; width: 192px; height: 192px; image-rendering: pixelated; opacity: 0; }
+      .cat img:first-child { opacity: 1; }
+
+      /* Intro */
+      .hook {
+        position: absolute; left: 0; right: 0; text-align: center;
+        font-weight: 700; letter-spacing: -0.02em;
+      }
+      #l1 { top: 360px; font-size: 76px; }
+      #l2 { top: 470px; font-size: 76px; color: var(--muted); }
+      #l2 em { font-style: normal; color: var(--blue); }
+      #logo { position: absolute; left: 0; right: 0; top: 250px; text-align: center; }
+      #logo-icon { width: 168px; height: 168px; }
+      #logo-word { font-size: 124px; font-weight: 800; letter-spacing: -0.03em; margin-top: 18px; line-height: 1; }
+      #logo-tag { font-size: 38px; color: var(--body); margin-top: 26px; font-weight: 500; }
+
+      /* Captions over the product clip */
+      .cap { position: absolute; left: 140px; top: 330px; width: 860px; }
+      .kicker {
+        font-size: 22px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--blue);
+      }
+      .big { font-size: 70px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.08; margin-top: 18px; }
+      .big .soft { color: var(--muted); }
+      .chips { display: flex; gap: 14px; margin-top: 36px; }
+      .chip {
+        display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 600;
+        padding: 10px 18px; border-radius: 999px; background: rgba(255, 255, 255, 0.06);
+        color: var(--muted); border: 2px solid transparent;
+      }
+      .chip i { width: 12px; height: 12px; border-radius: 6px; display: block; }
+
+      /* Breeds */
+      #breeds-title { position: absolute; left: 0; right: 0; top: 150px; text-align: center; font-size: 80px; font-weight: 800; letter-spacing: -0.02em; }
+      #breeds-sub { position: absolute; left: 0; right: 0; top: 262px; text-align: center; font-size: 34px; color: var(--body); font-weight: 500; }
+      .rainbow {
+        display: inline-block; width: 30px; height: 30px; border-radius: 15px; vertical-align: -5px; margin-left: 10px;
+        background: conic-gradient(#ef5a5a, #f0a92b, #f4e04d, #5ad17a, #4c8dff, #9b6cff, #ef5a5a);
+      }
+      #shelf {
+        position: absolute; left: 160px; top: 400px; width: 1600px; height: 330px;
+        background: #1c1d22; border-radius: 22px; overflow: hidden;
+      }
+      #shelf .floor { position: absolute; left: 0; right: 0; bottom: 0; height: 60px; background: #2a2b33; }
+      .breed-label { position: absolute; top: 760px; width: 228px; text-align: center; font-size: 28px; font-weight: 600; color: var(--body); }
+
+      /* Outro */
+      #end { position: absolute; left: 0; right: 0; top: 150px; text-align: center; }
+      #end-icon { width: 136px; height: 136px; }
+      #end-word { font-size: 120px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; margin-top: 14px; }
+      #end-tag { font-size: 36px; color: var(--body); margin-top: 22px; font-weight: 500; }
+      #end-pills { display: flex; gap: 16px; justify-content: center; margin-top: 40px; }
+      .pill { font-size: 28px; font-weight: 600; padding: 12px 26px; border-radius: 999px; background: var(--chip); border: 1px solid var(--border); }
+      #end-meta { font-size: 26px; color: var(--muted); margin-top: 40px; }
+      #end-url { font-size: 34px; color: var(--blue); font-weight: 600; margin-top: 12px; }
+      #fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="tokenkitty-promo" data-start="0" data-duration="30" data-width="1920" data-height="1080" data-fps="30">
+
+      <!-- 1 · Intro (0–4.5 s) -->
+      <section id="intro" class="clip scene" data-start="0" data-duration="4.5" data-track-index="1" style="z-index: 3">
+        <div id="l1" class="hook">Você usa Claude, Codex e Antigravity.</div>
+        <div id="l2" class="hook">Mas sabe quanto ainda <em>resta?</em></div>
+        <div id="logo">
+          <img id="logo-icon" src="assets/icon.svg" alt="" />
+          <div id="logo-word">TokenKitty</div>
+          <div id="logo-tag">Um gatinho que cuida dos seus limites de IA.</div>
+        </div>
+        <div class="taskbar">
+          <div class="app"></div><div class="app"></div><div class="app"></div>
+          <div class="app"></div><div class="app"></div><div class="app"></div>
+          <div class="tray"><img src="assets/icon.svg" alt="" /><div class="clock"><b>10:59</b><span>14/12/2026</span></div></div>
+        </div>
+        <div id="cat-intro" class="cat" data-breed="gray_tabby" data-poses="walk1 walk2 walk3 walk4" style="left: 0; top: 819px"></div>
+      </section>
+
+      <!-- 2 · Product scene rendered with Remotion (4.5–19.5 s) -->
+      <video id="demo" class="clip" src="assets/desktop-demo.mp4" muted playsinline
+             data-start="4.5" data-duration="15" data-track-index="0" style="z-index: 1"></video>
+
+      <!-- Captions over the product scene -->
+      <section id="captions" class="clip" data-start="4.5" data-duration="14.8" data-track-index="2" style="z-index: 2">
+        <div id="c1" class="cap">
+          <div class="kicker">Sempre por perto</div>
+          <div class="big">Ele mora na sua<br />barra de tarefas.</div>
+        </div>
+        <div id="c2" class="cap">
+          <div class="kicker">Passe o mouse</div>
+          <div class="big">Veja quanto resta<br />de cada limite <span class="soft">e quando reseta.</span></div>
+        </div>
+        <div id="c3" class="cap">
+          <div class="kicker">Uso subindo</div>
+          <div class="big">Ele vai cansando<br />conforme o limite chega ao fim…</div>
+          <div class="chips">
+            <div class="chip" id="t-normal"><i style="background: var(--blue)"></i>Normal</div>
+            <div class="chip" id="t-tired"><i style="background: var(--amber)"></i>Cansado</div>
+            <div class="chip" id="t-exh"><i style="background: var(--red)"></i>Exausto</div>
+            <div class="chip" id="t-sleep"><i style="background: var(--red)"></i>Dormindo</div>
+          </div>
+        </div>
+        <div id="c4" class="cap">
+          <div class="kicker">Limite esgotado</div>
+          <div class="big">…e dorme quando<br />um limite acaba.</div>
+        </div>
+        <div id="c5" class="cap">
+          <div class="kicker">Limite resetou</div>
+          <div class="big">Acorda no reset.<br /><span class="soft">Clique pra fazer carinho.</span></div>
+        </div>
+      </section>
+
+      <!-- 3 · Breeds (19.2–24.8 s) -->
+      <section id="breeds" class="clip scene" data-start="19.2" data-duration="5.6" data-track-index="3" style="z-index: 4">
+        <div id="breeds-title">Dê um nome. Escolha a cor.</div>
+        <div id="breeds-sub">7 raças prontas, ou qualquer outra cor <span class="rainbow"></span></div>
+        <div id="shelf"><div class="floor"></div></div>
+        <div id="breed-cats"></div>
+      </section>
+
+      <!-- 4 · Outro (24.6–30 s) -->
+      <section id="outro" class="clip scene" data-start="24.6" data-duration="5.4" data-track-index="4" style="z-index: 5">
+        <div id="end">
+          <img id="end-icon" src="assets/icon.svg" alt="" />
+          <div id="end-word">TokenKitty</div>
+          <div id="end-tag">Seus limites de IA, de olho na barra de tarefas.</div>
+          <div id="end-pills"><div class="pill">Claude</div><div class="pill">Codex</div><div class="pill">Antigravity</div></div>
+          <div id="end-meta">Windows 10 e 11 · Gratuito e open source (MIT)</div>
+          <div id="end-url">github.com/EnzoBonomi01/TokenKitty</div>
+        </div>
+        <div class="taskbar">
+          <div class="app"></div><div class="app"></div><div class="app"></div>
+          <div class="app"></div><div class="app"></div><div class="app"></div>
+          <div class="tray"><img src="assets/icon.svg" alt="" /><div class="clock"><b>11:00</b><span>14/12/2026</span></div></div>
+        </div>
+        <div id="cat-end" class="cat" data-breed="gray_tabby" data-poses="walk1 walk2 walk3 walk4 sit_normal pet1 pet2" style="left: 0; top: 819px"></div>
+        <div id="fade"></div>
+      </section>
+    </div>
+
+    <script>
+      // ---- Build the breed lineup (order and names from tokenkitty-core) ----
+      const BREEDS = [
+        ["orange_tabby", "Laranja"], ["gray_tabby", "Cinza"], ["black", "Preto"], ["white", "Branco"],
+        ["tuxedo", "Frajola"], ["siamese", "Siamês"], ["calico", "Tricolor"],
+      ];
+      const lineup = document.getElementById("breed-cats");
+      BREEDS.forEach(([id, label], i) => {
+        const slot = 160 + i * 228;
+        lineup.insertAdjacentHTML(
+          "beforeend",
+          `<div class="cat breed-cat" data-breed="${id}" data-poses="idle_normal pet1 pet2" style="left:${slot + 18}px;top:481px"></div>` +
+            `<div class="breed-label" style="left:${slot}px">${label}</div>`,
+        );
+      });
+
+      // Preload every pose of every cat as stacked <img>; poses switch by opacity.
+      document.querySelectorAll(".cat").forEach((cat) => {
+        cat.dataset.poses.split(" ").forEach((pose) => {
+          const img = document.createElement("img");
+          img.src = `assets/sprites/${cat.dataset.breed}_${pose}.png`;
+          img.dataset.p = pose;
+          img.alt = "";
+          cat.appendChild(img);
+        });
+      });
+
+      const tl = gsap.timeline({ paused: true });
+      const FRAME = 4 / 30; // walk frame length, same as the Remotion scene
+
+      const pose = (sel, name, t) =>
+        document.querySelectorAll(sel).forEach((cat) =>
+          tl.set(cat.querySelectorAll("img"), { opacity: (i, img) => (img.dataset.p === name ? 1 : 0) }, t),
+        );
+      const cycle = (sel, names, from, to, step) => {
+        let k = 0;
+        for (let t = from; t < to - 1e-6; t += step, k++) pose(sel, names[k % names.length], t);
+      };
+      const walk = (sel, from, to, x0, x1) => {
+        // x is the sprite's left edge in px; transforms keep sub-pixel motion smooth.
+        tl.fromTo(sel, { x: x0 }, { x: x1, duration: to - from, ease: "none" }, from);
+        cycle(sel, ["walk1", "walk2", "walk3", "walk4"], from, to, FRAME);
+      };
+      const capIn = (sel, t) =>
+        tl.fromTo(sel, { x: -40, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, t);
+      const capOut = (sel, t) => tl.to(sel, { x: -24, opacity: 0, duration: 0.35, ease: "power2.in" }, t);
+
+      // 1 · Intro
+      tl.fromTo("#l1", { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "power3.out" }, 0.2);
+      tl.fromTo("#l2", { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "power3.out" }, 0.95);
+      tl.to(["#l1", "#l2"], { y: -40, opacity: 0, duration: 0.4, ease: "power2.in" }, 2.05);
+      tl.fromTo("#logo-icon", { scale: 0.5, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.6, ease: "back.out(1.8)" }, 2.25);
+      tl.fromTo("#logo-word", { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 2.4);
+      tl.fromTo("#logo-tag", { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 2.6);
+      tl.to("#logo", { y: -30, opacity: 0, duration: 0.4, ease: "power2.in" }, 4.05);
+      // The cat walks in at the Remotion scene's pace and reaches its first position (x = 380) at the cut.
+      walk("#cat-intro", 2.6, 4.5, -200, 380);
+
+      // 2 · Captions (product scene starts at 4.5 s)
+      tl.set(".cap", { opacity: 0 }, 0);
+      capIn("#c1", 4.7);  capOut("#c1", 6.55);
+      capIn("#c2", 6.95); capOut("#c2", 9.2);
+      capIn("#c3", 9.55); capOut("#c3", 13.75);
+      capIn("#c4", 14.1); capOut("#c4", 15.95);
+      capIn("#c5", 16.3); capOut("#c5", 18.95);
+      const chip = (id, tone, on, off) => {
+        tl.to(id, { color: "#f1efe9", borderColor: tone, backgroundColor: tone + "33", duration: 0.2 }, on);
+        if (off) tl.to(id, { color: "#8b8f98", borderColor: "rgba(0,0,0,0)", backgroundColor: "rgba(255,255,255,0.06)", duration: 0.2 }, off);
+      };
+      // Same thresholds as the scene: 60 % (f 162), 85 % (f 228), 100 % (f 272).
+      chip("#t-normal", "#4c8dff", 9.7, 9.9);
+      chip("#t-tired", "#f0a92b", 9.9, 12.1);
+      chip("#t-exh", "#ef5a5a", 12.1, 13.57);
+      chip("#t-sleep", "#ef5a5a", 13.57, null);
+
+      // 3 · Breeds
+      tl.fromTo("#breeds", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power1.out" }, 19.2);
+      tl.fromTo("#breeds-title", { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 19.35);
+      tl.fromTo("#breeds-sub", { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 19.55);
+      tl.fromTo("#shelf", { scaleX: 0.9, opacity: 0 }, { scaleX: 1, opacity: 1, duration: 0.5, ease: "power3.out" }, 19.5);
+      tl.fromTo(".breed-cat", { y: 70, opacity: 0 }, { y: 0, opacity: 1, duration: 0.55, ease: "back.out(1.7)", stagger: 0.09 }, 19.8);
+      tl.fromTo(".breed-label", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: "power2.out", stagger: 0.09 }, 19.95);
+      document.querySelectorAll(".breed-cat").forEach((cat, i) => {
+        const sel = `.breed-cat[data-breed="${cat.dataset.breed}"]`;
+        cycle(sel, ["pet1", "pet2"], 22.0 + i * 0.12, 24.3, 0.3);
+      });
+
+      // 4 · Outro
+      tl.fromTo("#outro", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power1.out" }, 24.6);
+      tl.fromTo("#end-icon", { scale: 0.5, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.6, ease: "back.out(1.8)" }, 24.8);
+      tl.fromTo(["#end-word", "#end-tag", "#end-pills", "#end-meta", "#end-url"], { y: 26, opacity: 0 },
+        { y: 0, opacity: 1, duration: 0.5, ease: "power3.out", stagger: 0.12 }, 24.95);
+      walk("#cat-end", 25.2, 27.0, -200, 864);
+      pose("#cat-end", "sit_normal", 27.0);
+      cycle("#cat-end", ["pet1", "pet2"], 28.0, 29.6, 0.3);
+      tl.to("#fade", { opacity: 1, duration: 0.45, ease: "power1.in" }, 29.55);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["tokenkitty-promo"] = tl;
+    </script>
+  </body>
+</html>

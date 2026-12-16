@@ -26,6 +26,26 @@ const glyph = (file, color, tile, pad = 4) => {
 const lobe = (n) => join(lobeDir, `${n}.svg`);
 const simple = (n) => join(simpleDir, `${n}.svg`);
 
+// Chrome: three sectors whose edges are tangent to the inner circle, a white ring and a blue center.
+const chrome = () => {
+  const r = 4.6, R = 11, c = 12, k = Math.sqrt(R * R - r * r);
+  const rad = (a) => (a * Math.PI) / 180;
+  const edge = (phi) => {
+    const p = [c + r * Math.cos(rad(phi)), c + r * Math.sin(rad(phi))];
+    const d = rad(phi + 90);
+    return { p, q: [p[0] + k * Math.cos(d), p[1] + k * Math.sin(d)] };
+  };
+  const f = (n) => n.toFixed(3);
+  const sector = (a, b, color) => {
+    const e1 = edge(a), e2 = edge(b);
+    return `<path fill="${color}" d="M${f(c)} ${f(c)} L${f(e1.p[0])} ${f(e1.p[1])} L${f(e1.q[0])} ${f(e1.q[1])} A${R} ${R} 0 0 1 ${f(e2.q[0])} ${f(e2.q[1])} L${f(e2.p[0])} ${f(e2.p[1])} Z"/>`;
+  };
+  return svg(
+    sector(270, 30, "#FBBC04") + sector(30, 150, "#34A853") + sector(150, 270, "#EA4335") +
+      `<circle cx="12" cy="12" r="5.4" fill="#fff"/><circle cx="12" cy="12" r="4.3" fill="#1A73E8"/>`,
+  );
+};
+
 const icons = {
   start: svg(
     `<defs><linearGradient id="w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5fd0ff"/><stop offset="1" stop-color="#0a78d6"/></linearGradient></defs>` +
@@ -40,9 +60,7 @@ const icons = {
   ),
   spotify: glyph(simple("spotify"), "#1ED760"),
   obs: svg(`<circle cx="12" cy="12" r="11.5" fill="#24262b"/>`) .replace("</svg>", `<g fill="#f0f0f0" transform="translate(3 3) scale(0.75)">${inner(simple("obsstudio"))}</g></svg>`),
-  brave: readFileSync(lobe("brave-color"), "utf8"),
-  notion: glyph(lobe("notion"), "#111", "#ffffff", 3.5),
-  t3: svg(`<rect width="24" height="24" rx="5.5" fill="#101012"/><text x="12" y="16.6" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="11" fill="#fff">T3</text>`),
+  chrome: chrome(),
   figma: readFileSync(lobe("figma-color"), "utf8"),
   claude: glyph(lobe("claude"), "#ffffff", "#D97757", 4),
   github: glyph(lobe("github"), "#111", "#ffffff", 3.5),
@@ -56,4 +74,6 @@ for (const [name, text] of Object.entries(icons)) {
   // Drop the 1em sizing so the <img> box decides the size.
   writeFileSync(join(out, `${name}.svg`), text.replace(/ (width|height)="1em"/g, ""));
 }
+// White GitHub mark for the HyperFrames header.
+writeFileSync(new URL("../hyperframes/assets/github.svg", import.meta.url).pathname, glyph(lobe("github"), "#f1efe9"));
 console.log(`wrote ${Object.keys(icons).length} icons to ${out}`);

@@ -5,9 +5,6 @@
 Um gatinho em pixel art que mora na barra de tarefas do Windows e mostra quanto
 ainda resta dos seus limites de uso do Claude, do Codex e do Antigravity.
 
-*A pixel-art cat that lives on the Windows taskbar and shows how much of your
-Claude, Codex and Antigravity usage limits is left.*
-
 <p align="center">
   <img src="assets/screenshots/hero.png" width="560" alt="O gato na barra de tarefas com o popup de limites aberto">
 </p>

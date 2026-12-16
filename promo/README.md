@@ -16,7 +16,7 @@ link do repositório; abaixo, à esquerda, uma lista
   pixel a pixel como o app.
 - `scripts/taskbar-icons.mjs`: gera os ícones da barra e o do GitHub no topo a partir do
   `simple-icons` (CC0) e do `@lobehub/icons-static-svg` (MIT). Os ícones do
-  Windows são desenhados no próprio script.
+  Windows e do Chrome são desenhados no próprio script.
 
 Os valores de uso são sintéticos.
 

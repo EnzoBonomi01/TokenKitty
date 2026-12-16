@@ -1,5 +1,5 @@
 //! Use the official CLI only. Authentication and its credentials stay with Antigravity.
-use crate::collectors::{local_utc_offset_secs, now_unix_secs, parse_antigravity_json};
+use crate::collectors::{local_utc_offset_secs, now_unix_secs, parse_antigravity_cli_json};
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -386,7 +386,8 @@ pub fn collect(
     let (status, output) = run(&cli, &["usage", "--json"], 20, owner, None)
         .map_err(|stop| stopped(Step::Usage, stop))?;
     if status.success()
-        && let Ok(usage) = parse_antigravity_json(&output, now_unix_secs(), local_utc_offset_secs())
+        && let Ok(usage) =
+            parse_antigravity_cli_json(&output, now_unix_secs(), local_utc_offset_secs())
     {
         return Ok(usage);
     }

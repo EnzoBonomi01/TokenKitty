@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokenkitty_core::usage::{
-    LimitMetric, Provider, ProviderUsage, format_reset_timestamp, parse_iso8601_unix,
+    LimitMetric, MetricPool, Provider, ProviderUsage, format_reset_timestamp, parse_iso8601_unix,
 };
 
 static IMPORT_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -607,6 +607,52 @@ struct AntigravityMetricEntry {
     reset_display: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AntigravitySource {
+    Cli,
+    Manual,
+}
+
+fn pool_from_text(text: &str) -> MetricPool {
+    let lower = text.to_ascii_lowercase();
+    let claude = lower.contains("claude");
+    let codex = lower.contains("gpt") || lower.contains("codex") || lower.contains("openai");
+    if claude || codex {
+        MetricPool::ThirdParty { claude, codex }
+    } else {
+        MetricPool::Native
+    }
+}
+
+fn antigravity_bucket_pool(group_name: Option<&str>, bucket: &AntigravityBucket) -> MetricPool {
+    if let Some(name) = group_name {
+        let pool = pool_from_text(name);
+        if pool != MetricPool::Native {
+            return pool;
+        }
+    }
+    if let Some(label) = bucket.label.as_deref() {
+        let pool = pool_from_text(label);
+        if pool != MetricPool::Native {
+            return pool;
+        }
+    }
+    if let Some(id) = bucket.bucket_id.as_deref() {
+        let pool = pool_from_text(id);
+        if pool != MetricPool::Native {
+            return pool;
+        }
+        let lower = id.trim().to_ascii_lowercase();
+        if lower == "3p" || lower.starts_with("3p-") || lower.starts_with("3p_") {
+            return MetricPool::ThirdParty {
+                claude: true,
+                codex: true,
+            };
+        }
+    }
+    MetricPool::Native
+}
+
 fn format_antigravity_bucket_label(group_name: Option<&str>, bucket: &AntigravityBucket) -> String {
     if let Some(lbl) = bucket.label.as_deref().filter(|s| !s.trim().is_empty()) {
         return lbl.to_string();
@@ -643,6 +689,7 @@ fn metric_from_reset(
     resets_at: Option<&str>,
     now_unix: i64,
     offset_secs: i64,
+    source: AntigravitySource,
 ) -> LimitMetric {
     let (effective_pct, reset) = if let Some(display) = reset_display {
         (pct, display)
@@ -656,7 +703,12 @@ fn metric_from_reset(
             (pct, format_reset_timestamp(ts, now_unix, offset_secs))
         }
     } else {
-        (pct, "Cota importada".to_string())
+        let fallback = match source {
+            AntigravitySource::Cli if pct <= 0.0 => "Sem uso ativo",
+            AntigravitySource::Cli => "Em andamento",
+            AntigravitySource::Manual => "Cota importada",
+        };
+        (pct, fallback.to_string())
     };
     let short = if label.ends_with("(Semanal)") {
         "semanal"
@@ -668,10 +720,28 @@ fn metric_from_reset(
     LimitMetric::new(label, short, effective_pct, reset)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn parse_antigravity_cli_json(
+    raw: &str,
+    now_unix: i64,
+    offset_secs: i64,
+) -> Result<ProviderUsage, String> {
+    parse_antigravity_json_with_source(raw, now_unix, offset_secs, AntigravitySource::Cli)
+}
+
 pub fn parse_antigravity_json(
     raw: &str,
     now_unix: i64,
     offset_secs: i64,
+) -> Result<ProviderUsage, String> {
+    parse_antigravity_json_with_source(raw, now_unix, offset_secs, AntigravitySource::Manual)
+}
+
+fn parse_antigravity_json_with_source(
+    raw: &str,
+    now_unix: i64,
+    offset_secs: i64,
+    source: AntigravitySource,
 ) -> Result<ProviderUsage, String> {
     let parsed =
         serde_json::from_str::<AntigravitySnapshotFile>(raw.trim_start_matches('\u{feff}'))
@@ -713,14 +783,19 @@ pub fn parse_antigravity_json(
                                 .map(|rem| (100.0 - rem).clamp(0.0, 100.0))
                         })?;
                     let label = format_antigravity_bucket_label(group_name, &bucket);
-                    Some(metric_from_reset(
-                        label,
-                        pct,
-                        None,
-                        bucket.reset_time.as_deref(),
-                        now_unix,
-                        offset_secs,
-                    ))
+                    let pool = antigravity_bucket_pool(group_name, &bucket);
+                    Some(
+                        metric_from_reset(
+                            label,
+                            pct,
+                            None,
+                            bucket.reset_time.as_deref(),
+                            now_unix,
+                            offset_secs,
+                            source,
+                        )
+                        .with_pool(pool),
+                    )
                 })
                 .collect();
 
@@ -765,14 +840,19 @@ pub fn parse_antigravity_json(
                 .or(entry.name)
                 .or(entry.model)
                 .unwrap_or_else(|| "Cota do modelo".to_string());
-            Some(metric_from_reset(
-                label,
-                pct,
-                entry.reset_display,
-                entry.resets_at.as_deref(),
-                now_unix,
-                offset_secs,
-            ))
+            let pool = pool_from_text(&label);
+            Some(
+                metric_from_reset(
+                    label,
+                    pct,
+                    entry.reset_display,
+                    entry.resets_at.as_deref(),
+                    now_unix,
+                    offset_secs,
+                    source,
+                )
+                .with_pool(pool),
+            )
         })
         .collect();
 
@@ -1015,11 +1095,20 @@ mod tests {
         let imported = import_antigravity_file_at(&agy_src, &path, fixed_now, brt).unwrap();
         assert_eq!(imported.metrics.len(), 3);
         assert_eq!(imported.metrics[0].label, "Gemini (5h)");
+        assert_eq!(imported.metrics[0].pool, MetricPool::Native);
         assert_eq!(imported.metrics[0].rounded_percent(imported.provider), 41);
         assert_eq!(imported.metrics[0].reset_display, "Reseta 15:20");
         assert_eq!(imported.metrics[1].label, "Gemini (Semanal)");
+        assert_eq!(imported.metrics[1].pool, MetricPool::Native);
         assert_eq!(imported.metrics[1].reset_display, "Sem uso ativo");
         assert_eq!(imported.metrics[2].label, "Claude / GPT (Semanal)");
+        assert_eq!(
+            imported.metrics[2].pool,
+            MetricPool::ThirdParty {
+                claude: true,
+                codex: true
+            }
+        );
         assert_eq!(imported.metrics[2].rounded_percent(imported.provider), 88);
 
         let bad_src = dir.join("bad.json");
@@ -1030,5 +1119,35 @@ mod tests {
         assert_eq!(still_ok.metrics.len(), 3);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_cli_missing_reset_and_pool_classification() {
+        let raw = r#"{"command":{"status":"success","data":{"groups":[
+            {"display_name":"Gemini Models","buckets":[
+                {"bucket_id":"gemini-5h","window":"5h","remaining_fraction":0.95}
+            ]},
+            {"display_name":"Claude and GPT models","buckets":[
+                {"bucket_id":"3p-5h","window":"5h","remaining_fraction":1.0},
+                {"bucket_id":"3p-weekly","window":"weekly","remaining_fraction":1.0}
+            ]}
+        ]}}}"#;
+
+        let cli = parse_antigravity_cli_json(raw, 1_797_170_000, -3 * 3600).unwrap();
+        assert_eq!(cli.metrics.len(), 3);
+        assert_eq!(cli.metrics[0].pool, MetricPool::Native);
+        assert_eq!(cli.metrics[0].reset_display, "Em andamento");
+        assert_eq!(
+            cli.metrics[1].pool,
+            MetricPool::ThirdParty {
+                claude: true,
+                codex: true
+            }
+        );
+        assert_eq!(cli.metrics[1].reset_display, "Sem uso ativo");
+        assert_eq!(cli.metrics[2].reset_display, "Sem uso ativo");
+
+        let manual = parse_antigravity_json(raw, 1_797_170_000, -3 * 3600).unwrap();
+        assert_eq!(manual.metrics[1].reset_display, "Cota importada");
     }
 }

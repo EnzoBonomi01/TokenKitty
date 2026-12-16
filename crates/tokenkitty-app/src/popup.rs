@@ -1108,6 +1108,44 @@ mod tests {
     }
 
     #[test]
+    fn popup_height_shrinks_when_antigravity_third_party_pool_is_hidden() {
+        use tokenkitty_core::config::{AntigravityMode, Providers};
+        use tokenkitty_core::usage::{LimitMetric, MetricPool, ProviderUsage};
+
+        let third_party = MetricPool::ThirdParty {
+            claude: true,
+            codex: true,
+        };
+        let raw = UsageSnapshot {
+            providers: vec![ProviderUsage {
+                provider: Provider::Antigravity,
+                plan: None,
+                metrics: vec![
+                    LimitMetric::new("Gemini (5h)", "5h", 1.0, "Reseta 22:09"),
+                    LimitMetric::new("Gemini (Semanal)", "semanal", 3.0, "Reseta ter 08:02"),
+                    LimitMetric::new("Claude / GPT (5h)", "5h", 0.0, "Sem uso ativo")
+                        .with_pool(third_party),
+                    LimitMetric::new("Claude / GPT (Semanal)", "semanal", 0.0, "Sem uso ativo")
+                        .with_pool(third_party),
+                ],
+                status_note: None,
+            }],
+            updated_unix_secs: Some(1_797_180_000),
+        };
+        let only_ag = Providers {
+            antigravity: AntigravityMode::Automatic,
+            ..Default::default()
+        };
+        let with_claude = Providers {
+            claude: true,
+            ..only_ag
+        };
+        let full_h = compute_popup_height(&raw.for_display(only_ag));
+        let compact_h = compute_popup_height(&raw.for_display(with_claude));
+        assert_eq!(full_h - compact_h, 2 * (METRIC_GAP + METRIC_H) as i32);
+    }
+
+    #[test]
     fn cat_edit_hit_covers_avatar_badge_and_name_only() {
         // Avatar tile (17,47)-(81,111) and badge circle centered at (78,50).
         assert!(cat_edit_hit(40.0, 80.0));

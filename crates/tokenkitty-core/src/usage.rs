@@ -105,6 +105,31 @@ impl TirednessLevel {
     }
 }
 
+/// Identifies whether a metric belongs to the provider's native models or a third-party
+/// model pool (such as Antigravity's shared "Claude and GPT models" bucket).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MetricPool {
+    #[default]
+    Native,
+    ThirdParty {
+        claude: bool,
+        codex: bool,
+    },
+}
+
+impl MetricPool {
+    /// Returns `true` when at least one direct provider covered by this third-party pool
+    /// is already connected.
+    pub const fn overlapped_by(self, providers: crate::config::Providers) -> bool {
+        match self {
+            Self::Native => false,
+            Self::ThirdParty { claude, codex } => {
+                (claude && providers.claude) || (codex && providers.codex)
+            }
+        }
+    }
+}
+
 /// One usage progress row inside a provider section (e.g., "Sessão de 5 horas" or "Semanal").
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitMetric {
@@ -112,6 +137,7 @@ pub struct LimitMetric {
     pub short_name: String,
     pub used_percent: f32,
     pub reset_display: String,
+    pub pool: MetricPool,
 }
 
 impl LimitMetric {
@@ -126,7 +152,13 @@ impl LimitMetric {
             short_name: short_name.into(),
             used_percent: used_percent.clamp(0.0, 100.0),
             reset_display: reset_display.into(),
+            pool: MetricPool::Native,
         }
+    }
+
+    pub const fn with_pool(mut self, pool: MetricPool) -> Self {
+        self.pool = pool;
+        self
     }
 
     pub fn tone(&self) -> BarTone {
@@ -160,6 +192,29 @@ impl ProviderUsage {
             plan: None,
             metrics: Vec::new(),
             status_note: Some(note.into()),
+        }
+    }
+
+    /// Hides Antigravity third-party pools whose providers are already connected directly,
+    /// keeping the original metrics if hiding them would leave the section empty.
+    pub fn filtered_for(&self, providers: crate::config::Providers) -> Self {
+        if self.provider != Provider::Antigravity || self.metrics.is_empty() {
+            return self.clone();
+        }
+        let filtered: Vec<LimitMetric> = self
+            .metrics
+            .iter()
+            .filter(|m| !m.pool.overlapped_by(providers))
+            .cloned()
+            .collect();
+        if filtered.is_empty() {
+            return self.clone();
+        }
+        Self {
+            provider: self.provider,
+            plan: self.plan.clone(),
+            metrics: filtered,
+            status_note: self.status_note.clone(),
         }
     }
 }
@@ -270,6 +325,19 @@ impl UsageSnapshot {
         } else {
             let hours = elapsed / 3600;
             format!("atualizado há {hours}h")
+        }
+    }
+
+    /// Returns the snapshot projected for display and tiredness calculation, hiding
+    /// Antigravity third-party pools whose providers are already connected directly.
+    pub fn for_display(&self, providers: crate::config::Providers) -> Self {
+        Self {
+            providers: self
+                .providers
+                .iter()
+                .map(|p| p.filtered_for(providers))
+                .collect(),
+            updated_unix_secs: self.updated_unix_secs,
         }
     }
 }
@@ -451,5 +519,170 @@ mod tests {
         assert_eq!(snap.tiredness(), TirednessLevel::Exhausted);
         assert_eq!(snap.summary_line(), "Exausto · Codex semanal em 88%");
         assert_eq!(snap.updated_ago_text(now), "atualizado há 1 min");
+    }
+
+    fn antigravity_with_third_party(third_party_pct: f32) -> UsageSnapshot {
+        let third_party = MetricPool::ThirdParty {
+            claude: true,
+            codex: true,
+        };
+        UsageSnapshot {
+            providers: vec![ProviderUsage {
+                provider: Provider::Antigravity,
+                plan: None,
+                metrics: vec![
+                    LimitMetric::new("Gemini (5h)", "5h", 1.0, "Reseta 22:09"),
+                    LimitMetric::new("Gemini (Semanal)", "semanal", 3.0, "Reseta ter 08:02"),
+                    LimitMetric::new("Claude / GPT (5h)", "5h", third_party_pct, "Sem uso ativo")
+                        .with_pool(third_party),
+                    LimitMetric::new(
+                        "Claude / GPT (Semanal)",
+                        "semanal",
+                        third_party_pct,
+                        "Sem uso ativo",
+                    )
+                    .with_pool(third_party),
+                ],
+                status_note: None,
+            }],
+            updated_unix_secs: Some(1_797_180_000),
+        }
+    }
+
+    #[test]
+    fn antigravity_hides_third_party_pool_when_claude_or_codex_is_connected() {
+        use crate::config::{AntigravityMode, Providers};
+
+        let raw = antigravity_with_third_party(0.0);
+
+        // Only Antigravity connected: show Gemini + Claude / GPT.
+        let only_ag = Providers {
+            antigravity: AntigravityMode::Automatic,
+            ..Default::default()
+        };
+        assert_eq!(raw.for_display(only_ag).providers[0].metrics.len(), 4);
+
+        // Claude connected, Codex connected, or both: hide Claude / GPT.
+        for providers in [
+            Providers {
+                claude: true,
+                antigravity: AntigravityMode::Automatic,
+                ..Default::default()
+            },
+            Providers {
+                codex: true,
+                antigravity: AntigravityMode::Automatic,
+                ..Default::default()
+            },
+            Providers {
+                claude: true,
+                codex: true,
+                antigravity: AntigravityMode::Automatic,
+                ..Default::default()
+            },
+        ] {
+            let shown = raw.for_display(providers);
+            let labels: Vec<&str> = shown.providers[0]
+                .metrics
+                .iter()
+                .map(|m| m.label.as_str())
+                .collect();
+            assert_eq!(labels, vec!["Gemini (5h)", "Gemini (Semanal)"]);
+        }
+
+        // Disconnecting both restores the third-party buckets immediately from the raw snapshot.
+        assert_eq!(raw.for_display(only_ag).providers[0].metrics.len(), 4);
+    }
+
+    #[test]
+    fn hidden_antigravity_third_party_usage_does_not_affect_tiredness_even_above_zero() {
+        use crate::config::{AntigravityMode, Providers};
+
+        let raw = antigravity_with_third_party(95.0);
+        let both = Providers {
+            claude: true,
+            codex: true,
+            antigravity: AntigravityMode::Automatic,
+            ..Default::default()
+        };
+        let shown = raw.for_display(both);
+        assert_eq!(shown.providers[0].metrics.len(), 2);
+        assert_eq!(shown.tiredness(), TirednessLevel::Normal);
+        assert_eq!(
+            shown.summary_line(),
+            "Normal · maior uso: Antigravity em 3%"
+        );
+    }
+
+    #[test]
+    fn antigravity_keeps_metrics_if_hiding_third_party_would_empty_the_section() {
+        use crate::config::{AntigravityMode, Providers};
+
+        let third_party = MetricPool::ThirdParty {
+            claude: true,
+            codex: true,
+        };
+        let raw = UsageSnapshot {
+            providers: vec![ProviderUsage {
+                provider: Provider::Antigravity,
+                plan: None,
+                metrics: vec![
+                    LimitMetric::new("Claude / GPT (5h)", "5h", 0.0, "Sem uso ativo")
+                        .with_pool(third_party),
+                ],
+                status_note: None,
+            }],
+            updated_unix_secs: Some(1_797_180_000),
+        };
+        let both = Providers {
+            claude: true,
+            codex: true,
+            antigravity: AntigravityMode::Automatic,
+            ..Default::default()
+        };
+        let shown = raw.for_display(both);
+        assert_eq!(shown.providers[0].metrics.len(), 1);
+    }
+
+    #[test]
+    fn separate_third_party_pools_only_hide_their_matching_provider() {
+        use crate::config::{AntigravityMode, Providers};
+
+        let raw = UsageSnapshot {
+            providers: vec![ProviderUsage {
+                provider: Provider::Antigravity,
+                plan: None,
+                metrics: vec![
+                    LimitMetric::new("Gemini (5h)", "5h", 10.0, "Reseta 22:00"),
+                    LimitMetric::new("Claude (5h)", "5h", 0.0, "Sem uso ativo").with_pool(
+                        MetricPool::ThirdParty {
+                            claude: true,
+                            codex: false,
+                        },
+                    ),
+                    LimitMetric::new("GPT (5h)", "5h", 0.0, "Sem uso ativo").with_pool(
+                        MetricPool::ThirdParty {
+                            claude: false,
+                            codex: true,
+                        },
+                    ),
+                ],
+                status_note: None,
+            }],
+            updated_unix_secs: Some(1_797_180_000),
+        };
+
+        let only_claude = Providers {
+            claude: true,
+            antigravity: AntigravityMode::Automatic,
+            ..Default::default()
+        };
+        let shown = raw.for_display(only_claude);
+        let labels: Vec<&str> = shown.providers[0]
+            .metrics
+            .iter()
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(labels, vec!["Gemini (5h)", "GPT (5h)"]);
     }
 }

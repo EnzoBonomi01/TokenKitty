@@ -10,9 +10,10 @@ import {
   useVideoConfig,
 } from "remotion";
 
-// 15 s product scene: the cat walks on the taskbar, the pointer opens the limits
-// popup, usage climbs until the cat falls asleep, the limit resets and it gets petted.
-export const DEMO_FRAMES = 450;
+// 20 s desktop scene: the cat walks on the taskbar, the pointer opens the limits
+// popup, usage climbs until the cat falls asleep, the limit resets, it gets petted
+// and finally tries on every coat. The left half stays free for the captions.
+export const DEMO_FRAMES = 600;
 
 const C = {
   surface: "#202125",
@@ -34,6 +35,9 @@ const TASKBAR_H = 72;
 const TASKBAR_TOP = 1080 - TASKBAR_H;
 const CAT_TOP = TASKBAR_TOP - 63 * SCALE; // feet (row 62) rest on the taskbar
 const BREED = "gray_tabby";
+const COATS = ["orange_tabby", "black", "white", "tuxedo", "siamese", "calico", "gray_tabby"];
+const COAT_FROM = 455;
+const COAT_STEP = 14;
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const ease = Easing.inOut(Easing.cubic);
@@ -43,15 +47,15 @@ const lerpKeys = (f: number, input: number[], output: number[]) =>
 
 // ---- Usage model (synthetic values, same shape as the app's demo snapshot) ----
 const usageAt = (f: number) => {
-  const reset = f >= 335;
+  const reset = f >= 345;
   return {
-    claudeSession: lerpKeys(f, [100, 135, 150, 272], [0, 23, 23, 31]),
-    claudeWeekly: lerpKeys(f, [100, 135], [0, 13]),
-    codexSession: lerpKeys(f, [105, 140, 150, 272], [0, 34, 34, 71]),
+    claudeSession: lerpKeys(f, [96, 130, 150, 270], [0, 23, 23, 31]),
+    claudeWeekly: lerpKeys(f, [96, 130], [0, 13]),
+    codexSession: lerpKeys(f, [100, 134, 150, 270], [0, 34, 34, 71]),
     codexWeekly: reset
       ? 0
-      : lerpKeys(f, [105, 140, 150, 180, 200, 232, 250, 272], [0, 52, 52, 64, 64, 88, 88, 100]),
-    agy: lerpKeys(f, [110, 145, 150, 272], [0, 41, 41, 47]),
+      : lerpKeys(f, [100, 134, 150, 180, 198, 228, 246, 270], [0, 52, 52, 64, 64, 88, 88, 100]),
+    agy: lerpKeys(f, [104, 138, 150, 270], [0, 41, 41, 47]),
   };
 };
 
@@ -62,34 +66,41 @@ const toneOf = (p: number) => (p > 85 ? C.red : p >= 60 ? C.amber : C.blue);
 const dotOf = (t: Tiredness) => (t === "Normal" ? C.blue : t === "Cansado" ? C.amber : C.red);
 
 // ---- Cat ----
+const CAT_REST = 1300;
 const catX = (f: number) => {
-  if (f < 84) return interpolate(f, [0, 84], [380, 1240], clamp);
-  if (f < 420) return 1240;
-  return interpolate(f, [420, 450], [1240, 1340], clamp);
+  if (f < 80) return interpolate(f, [0, 80], [980, CAT_REST], clamp);
+  if (f < 455) return CAT_REST;
+  return interpolate(f, [455, 553], [CAT_REST, 1130], clamp);
 };
+
+const coatAt = (f: number) =>
+  f < COAT_FROM ? BREED : COATS[Math.min(COATS.length - 1, Math.floor((f - COAT_FROM) / COAT_STEP))];
 
 const catSprite = (f: number, t: Tiredness): string => {
   const walk = () => `walk${(Math.floor(f / 4) % 4) + 1}`;
   const sleep = () => (Math.floor(f / 22) % 2 === 0 ? "sleep1" : "sleep2");
-  if (f < 84) return walk();
-  if (f < 90) return "idle_normal";
-  if (f < 290) {
+  if (f < 80) return walk();
+  if (f < 88) return "idle_normal";
+  if (f < 285) {
     if (t === "Dormindo") return sleep();
     return { Normal: "sit_normal", Cansado: "sit_tired", Exausto: "sit_exhausted" }[t];
   }
-  if (f < 345) return sleep();
-  if (f < 378) return "idle_normal";
-  if (f < 420) return Math.floor((f - 378) / 9) % 2 === 0 ? "pet1" : "pet2";
-  return walk();
+  if (f < 352) return sleep();
+  if (f < 388) return "idle_normal";
+  if (f < 440) return Math.floor((f - 388) / 9) % 2 === 0 ? "pet1" : "pet2";
+  if (f < 455) return "idle_normal";
+  if (f < 553) return walk();
+  return "sit_normal";
 };
 
-const Sprite: React.FC<{ name: string; size: number; style?: React.CSSProperties }> = ({
+const Sprite: React.FC<{ name: string; size: number; breed?: string; style?: React.CSSProperties }> = ({
   name,
   size,
+  breed = BREED,
   style,
 }) => (
   <Img
-    src={staticFile(`sprites/${BREED}_${name}.png`)}
+    src={staticFile(`sprites/${breed}_${name}.png`)}
     style={{ width: size, height: size, imageRendering: "pixelated", ...style }}
   />
 );
@@ -137,14 +148,14 @@ const Cursor: React.FC<{ x: number; y: number; press: number; opacity: number }>
 );
 
 const cursorAt = (f: number) => {
-  const keys = [40, 88, 290, 318, 360, 375, 420, 450];
-  const xs = [1840, 1392, 1392, 1700, 1700, 1384, 1384, 1660];
-  const ys = [380, 896, 896, 690, 690, 902, 902, 770];
+  const keys = [45, 86, 285, 312, 365, 385, 440, 468];
+  const xs = [1850, 1452, 1452, 1760, 1760, 1444, 1444, 1780];
+  const ys = [420, 896, 896, 690, 690, 902, 902, 640];
   return {
     x: lerpKeys(f, keys, xs),
     y: lerpKeys(f, keys, ys),
-    opacity: interpolate(f, [40, 48], [0, 1], clamp),
-    press: interpolate(f, [376, 379, 383], [0, 1, 0], clamp),
+    opacity: interpolate(f, [45, 52, 462, 470], [0, 1, 1, 0], clamp),
+    press: interpolate(f, [386, 389, 393], [0, 1, 0], clamp),
   };
 };
 
@@ -290,10 +301,35 @@ const Popup: React.FC<{ f: number }> = ({ f }) => {
   );
 };
 
-// ---- Taskbar ----
+// ---- Taskbar (Windows 11, dark, 150 % scaling) ----
+const APPS: { id: string; running?: boolean; active?: boolean }[] = [
+  { id: "start" },
+  { id: "search" },
+  { id: "taskview" },
+  { id: "explorer", running: true },
+  { id: "spotify", running: true },
+  { id: "obs" },
+  { id: "brave", running: true },
+  { id: "notion", running: true },
+  { id: "t3", running: true, active: true },
+  { id: "figma", running: true },
+  { id: "claude", running: true },
+  { id: "github", running: true },
+  { id: "chatgpt", running: true },
+  { id: "antigravity", running: true },
+  { id: "terminal", running: true },
+  { id: "docker", running: true },
+];
+
+const TrayGlyph: React.FC<{ d: string }> = ({ d }) => (
+  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#e6e6e6" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <path d={d} />
+  </svg>
+);
+
 const Taskbar: React.FC<{ f: number }> = ({ f }) => {
-  const reset = f >= 335;
-  const flash = interpolate(f, [335, 340, 375], [0, 1, 0], clamp);
+  const reset = f >= 345;
+  const flash = interpolate(f, [345, 350, 390], [0, 1, 0], clamp);
   return (
     <div
       style={{
@@ -302,33 +338,64 @@ const Taskbar: React.FC<{ f: number }> = ({ f }) => {
         right: 0,
         top: TASKBAR_TOP,
         height: TASKBAR_H,
-        background: "rgba(30,31,36,.96)",
-        borderTop: "1px solid rgba(255,255,255,.06)",
+        background: "rgba(28,32,46,.97)",
+        borderTop: "1px solid rgba(255,255,255,.07)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        gap: 14,
+        gap: 6,
       }}
     >
-      {[C.blue, "#3a3d46", "#3a3d46", "#3a3d46", "#3a3d46", "#3a3d46"].map((bg, i) => (
-        <div key={i} style={{ width: 44, height: 44, borderRadius: 10, background: bg }} />
+      {APPS.map((app) => (
+        <div
+          key={app.id}
+          style={{
+            position: "relative",
+            width: 60,
+            height: 60,
+            borderRadius: 8,
+            background: app.active ? "rgba(255,255,255,.09)" : "transparent",
+            border: app.active ? "1px solid rgba(255,255,255,.08)" : "1px solid transparent",
+            display: "grid",
+            placeItems: "center",
+          }}
+        >
+          <Img src={staticFile(`taskbar/${app.id}.svg`)} style={{ width: 36, height: 36 }} />
+          {app.running && (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 2,
+                left: "50%",
+                width: app.active ? 24 : 9,
+                height: 4.5,
+                marginLeft: app.active ? -12 : -4.5,
+                borderRadius: 3,
+                background: app.active ? "#e0607e" : "#8a909c",
+              }}
+            />
+          )}
+        </div>
       ))}
       <div
         style={{
           position: "absolute",
-          right: 28,
+          right: 20,
           display: "flex",
           alignItems: "center",
-          gap: 18,
+          gap: 16,
           fontFamily: "Inter",
-          color: C.textBody,
+          color: "#ececec",
         }}
       >
-        <Img src={staticFile("icon.svg")} style={{ width: 28, height: 28 }} />
+        <TrayGlyph d="M6 15 L12 9 L18 15" />
+        <Img src={staticFile("icon.svg")} style={{ width: 30, height: 30 }} />
+        <TrayGlyph d="M2.5 9.5 A13.5 13.5 0 0 1 21.5 9.5 M5.8 13 A9 9 0 0 1 18.2 13 M9.2 16.4 A4.3 4.3 0 0 1 14.8 16.4 M12 20 L12 20.1" />
+        <TrayGlyph d="M4 9.5 H7.5 L12 5.5 V18.5 L7.5 14.5 H4 Z M15.5 9 A4.5 4.5 0 0 1 15.5 15 M18 6.5 A8 8 0 0 1 18 17.5" />
         <div
           style={{
             textAlign: "right",
-            fontSize: 15,
+            fontSize: 16,
             lineHeight: 1.35,
             padding: "4px 10px",
             borderRadius: 8,
@@ -336,8 +403,8 @@ const Taskbar: React.FC<{ f: number }> = ({ f }) => {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          <div style={{ fontWeight: 500 }}>{reset ? "11:00" : "10:59"}</div>
-          <div style={{ color: C.textMuted }}>14/12/2026</div>
+          <div>{reset ? "11:00" : "10:59"}</div>
+          <div>14/12/2026</div>
         </div>
       </div>
     </div>
@@ -354,8 +421,8 @@ export const DesktopDemo: React.FC = () => {
   const sprite = catSprite(f, t);
   const cur = cursorAt(f);
 
-  const open = spring({ frame: f - 94, fps, config: { damping: 18, stiffness: 160 } });
-  const close = interpolate(f, [290, 302], [1, 0], clamp);
+  const open = spring({ frame: f - 90, fps, config: { damping: 18, stiffness: 160 } });
+  const close = interpolate(f, [285, 297], [1, 0], clamp);
   const popup = Math.min(open, close);
   const popupScale = 1.45;
   const catCenter = x + 32 * SCALE;
@@ -369,7 +436,7 @@ export const DesktopDemo: React.FC = () => {
         overflow: "hidden",
       }}
     >
-      {f < 302 && (
+      {f < 297 && (
         <div
           style={{
             position: "absolute",
@@ -386,8 +453,15 @@ export const DesktopDemo: React.FC = () => {
       <Taskbar f={f} />
       <Sprite
         name={sprite}
+        breed={coatAt(f)}
         size={64 * SCALE}
-        style={{ position: "absolute", left: x, top: CAT_TOP }}
+        style={{
+          position: "absolute",
+          left: x,
+          top: CAT_TOP,
+          // Walks back to the left while trying on coats.
+          transform: f >= 455 ? "scaleX(-1)" : undefined,
+        }}
       />
       <Cursor {...cur} />
     </AbsoluteFill>

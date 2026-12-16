@@ -1,23 +1,23 @@
-# Vídeo de demonstração (30 s)
+# Vídeo de demonstração (20 s)
 
-Vídeo promocional do TokenKitty em 1920×1080, 30 fps:
+Vídeo do TokenKitty em 1920×1080, 30 fps:
 [`out/tokenkitty-promo.mp4`](out/tokenkitty-promo.mp4).
 
-| Tempo | Cena | Feita com |
-| --- | --- | --- |
-| 0–4,5 s | Pergunta de abertura e logo; o gato entra pela barra de tarefas | HyperFrames |
-| 4,5–19,5 s | O gato anda, o popup abre, o uso sobe, ele cansa, dorme, acorda no reset e ganha carinho | Remotion |
-| 4,5–19,5 s | Legendas sobre a cena do produto | HyperFrames |
-| 19,5–24,5 s | As 7 raças | HyperFrames |
-| 24,5–30 s | Encerramento com o link do repositório | HyperFrames |
+O gato anda numa barra de tarefas do Windows 11 à direita. Passe o mouse e o
+popup de limites abre; o uso sobe até ele cansar e dormir. O limite reseta, ele
+acorda, ganha carinho e experimenta as 7 raças. À esquerda, uma lista
+"Como funciona" acende cada passo no momento em que ele acontece.
 
-A cena do produto é renderizada pelo Remotion (`remotion/DesktopDemo.tsx`) e
-entra como clipe de vídeo na composição HyperFrames (`hyperframes/index.html`),
-que gera o MP4 final.
+- `remotion/DesktopDemo.tsx`: a área de trabalho, feita com Remotion.
+- `hyperframes/index.html`: a lista à esquerda e o vídeo final, feitos com
+  HyperFrames, com a cena do Remotion como clipe.
+- `sprite-export`: desenha os 16 quadros das 7 raças com o `tokenkitty-core`,
+  pixel a pixel como o app.
+- `scripts/taskbar-icons.mjs`: gera os ícones da barra a partir do
+  `simple-icons` (CC0) e do `@lobehub/icons-static-svg` (MIT). Os ícones do
+  Windows são desenhados no próprio script.
 
-Os sprites são os do app: `sprite-export` desenha os 16 quadros das 7 raças com
-o `tokenkitty-core`, pixel a pixel como o app desenha. Os valores de uso são
-sintéticos.
+Os valores de uso são sintéticos.
 
 ## Gerar de novo
 
@@ -28,6 +28,4 @@ npm install
 npm run build
 ```
 
-`npm run build` exporta os sprites, renderiza a cena do Remotion e depois o
-vídeo final do HyperFrames. Para editar, use `npm run remotion:studio` ou
-`npm run hf:preview`.
+Para editar, use `npm run remotion:studio` ou `npm run hf:preview`.

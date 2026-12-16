@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "sprites": "cargo run --release --manifest-path sprite-export/Cargo.toml -- public/sprites hyperframes/assets/sprites",
+    "sprites": "cargo run --release --manifest-path sprite-export/Cargo.toml -- public/sprites",
     "remotion:studio": "remotion studio remotion/index.ts",
     "remotion:render": "remotion render remotion/index.ts DesktopDemo hyperframes/assets/desktop-demo.mp4 --crf=14",
     "hf:preview": "hyperframes preview hyperframes",
@@ -20,5 +20,9 @@
     "react-dom": "^19.3.1",
     "remotion": "^4.0.550",
     "typescript": "^7.0.2"
+  },
+  "devDependencies": {
+    "@lobehub/icons-static-svg": "^1.107.0",
+    "simple-icons": "^16.41.0"
   }
 }

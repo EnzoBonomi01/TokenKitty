@@ -103,6 +103,18 @@ pub fn create(delegate: &super::Delegate) {
 
 pub fn follow_spaces(over_fullscreen: bool) {
     with_window(|w| w.panel.follow_spaces(over_fullscreen));
+    if let Some(mtm) = MainThreadMarker::new()
+        && NSColorPanel::sharedColorPanelExists(mtm)
+    {
+        picker_follows_editor(&NSColorPanel::sharedColorPanel(mtm));
+    }
+}
+
+/// On every desktop the editor is on, and over full screen apps when the editor is.
+fn picker_follows_editor(picker: &NSColorPanel) {
+    if let Some(spaces) = with_window(|w| w.panel.window.collectionBehavior()) {
+        picker.setCollectionBehavior(spaces);
+    }
 }
 
 pub fn is_open() -> bool {
@@ -268,10 +280,7 @@ fn pick_color() {
     picker.setContinuous(true);
     picker.setHidesOnDeactivate(false);
     picker.setLevel(NSFloatingWindowLevel + 1);
-    // On every desktop the editor is on, and over full screen apps when the editor is.
-    if let Some(spaces) = with_window(|w| w.panel.window.collectionBehavior()) {
-        picker.setCollectionBehavior(spaces);
-    }
+    picker_follows_editor(&picker);
     picker.setColor(&canvas::color(color));
     // SAFETY: the app delegate answers `colorPicked:` and lives as long as the app.
     unsafe {

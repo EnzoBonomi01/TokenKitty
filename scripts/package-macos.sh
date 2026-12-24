@@ -13,7 +13,7 @@ for target in "${targets[@]}"; do
   binaries+=("../$target/release/tokenkitty")
 done
 version="${1:-$(cargo pkgid -p tokenkitty | sed 's/.*[@#]//')}"
-version="${version%%-*}" # macOS only takes numbers here: 1.2.0-rc.1 becomes 1.2.0.
+version="${version%%[-+]*}" # macOS only takes numbers here: 1.2.0-rc.1 becomes 1.2.0.
 
 mkdir -p target/macos
 cd target/macos

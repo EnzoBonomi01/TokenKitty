@@ -42,6 +42,8 @@ struct Job {
 pub struct Monitor {
     pub page: Page,
     jobs: Vec<Job>,
+    /// Workers whose job is gone, with how long quitting may wait for each to clean up.
+    stopping: Vec<(Duration, JoinHandle<Result<ProviderUsage, Issue>>)>,
 }
 
 // Preserve existing collectors on upgrade. Everything else is found by detection.
@@ -169,8 +171,21 @@ impl Monitor {
         self.start(p, action, Kind::Connect, false);
     }
 
+    /// Ends these jobs. Losing its owner makes a worker stop the CLI or download it started.
+    fn stop(&mut self, which: impl Fn(&Job) -> bool) {
+        self.stopping.retain(|(_, worker)| !worker.is_finished());
+        for job in self.jobs.extract_if(.., |job| which(job)) {
+            // Reading Claude's limits ends with a request that cannot be interrupted, but leaves
+            // nothing behind.
+            let background = job.provider == Provider::Claude && job.kind != Kind::Connect;
+            let limit = Duration::from_secs(if background { 1 } else { 5 });
+            drop(job.owner);
+            self.stopping.push((limit, job.handle));
+        }
+    }
+
     fn start(&mut self, provider: Provider, action: Action, kind: Kind, manual: bool) {
-        self.jobs.retain(|job| job.provider != provider);
+        self.stop(|job| job.provider == provider);
         let owner = Arc::new(());
         let weak = Arc::downgrade(&owner);
         let progress = Arc::new(Progress::default());
@@ -202,26 +217,19 @@ impl Monitor {
     }
 
     pub fn cancel(&mut self) {
-        self.jobs.retain(|job| job.kind != Kind::Connect);
+        self.stop(|job| job.kind == Kind::Connect);
         self.page = Page::List;
     }
 
     pub fn shutdown(&mut self) {
-        // Losing its owner makes a worker stop the CLI or download it started. Reading Claude's
-        // limits is a request to a server, which leaves nothing behind.
-        let stopping: Vec<_> = self
-            .jobs
-            .drain(..)
-            .filter(|job| job.kind == Kind::Connect || job.provider != Provider::Claude)
-            .map(|job| {
-                drop(job.owner);
-                job.handle
-            })
-            .collect();
-        // Let that happen before the process exits. The limit is for a login that just ended and
-        // went on to that request, which cannot be interrupted.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !stopping.iter().all(JoinHandle::is_finished) && Instant::now() < deadline {
+        self.stop(|_| true);
+        // Let the workers clean up before the process exits.
+        let started = Instant::now();
+        while self
+            .stopping
+            .iter()
+            .any(|(limit, worker)| started.elapsed() < *limit && !worker.is_finished())
+        {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -244,7 +252,7 @@ impl Monitor {
             self.page = Page::SaveFailed;
             return;
         }
-        self.jobs.retain(|job| job.provider != p);
+        self.stop(|job| job.provider == p);
         snapshot.providers.retain(|usage| usage.provider != p);
         self.page = Page::List;
     }
@@ -271,7 +279,7 @@ impl Monitor {
         }
         next.set_declined(usage.provider, false);
         save_selection(config, path, next)?;
-        self.jobs.retain(|job| job.provider != usage.provider);
+        self.stop(|job| job.provider == usage.provider);
         snapshot.updated_unix_secs = Some(now_unix_secs());
         update(snapshot, usage);
         Ok(())
@@ -586,10 +594,10 @@ mod tests {
         assert_eq!(monitor.page, Page::List);
     }
 
-    #[test]
-    fn quitting_waits_for_a_login_to_stop() {
+    /// Whether quitting waits for a job that was running, after `before` happened to it.
+    fn quitting_waits(kind: Kind, before: impl FnOnce(&mut Monitor)) -> bool {
         let stopped = Arc::new(());
-        let mut job = fake(Provider::Claude, Kind::Connect, Err(Issue::Login));
+        let mut job = fake(Provider::Claude, kind, Err(Issue::Login));
         let (owner, held) = (Arc::downgrade(&job.owner), stopped.clone());
         job.handle = std::thread::spawn(move || {
             while owner.strong_count() > 0 {
@@ -602,8 +610,24 @@ mod tests {
         });
         let mut monitor = Monitor::default();
         monitor.jobs.push(job);
+        before(&mut monitor);
         monitor.shutdown();
-        assert_eq!(Arc::strong_count(&stopped), 1);
+        Arc::strong_count(&stopped) == 1
+    }
+
+    #[test]
+    fn quitting_waits_for_a_login_to_stop() {
+        assert!(quitting_waits(Kind::Connect, |_| {}));
+    }
+
+    #[test]
+    fn quitting_waits_for_a_login_cancelled_just_before() {
+        assert!(quitting_waits(Kind::Connect, Monitor::cancel));
+    }
+
+    #[test]
+    fn quitting_waits_for_a_background_read_to_stop() {
+        assert!(quitting_waits(Kind::Refresh, |_| {}));
     }
 
     #[test]

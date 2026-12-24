@@ -2,8 +2,9 @@
 
 # TokenKitty
 
-Um gatinho em pixel art que mora na barra de tarefas do Windows e mostra quanto
-ainda resta dos seus limites de uso do Claude, do Codex e do Antigravity.
+Um gatinho em pixel art que mora na barra de tarefas do Windows ou no Dock do
+Mac e mostra quanto ainda resta dos seus limites de uso do Claude, do Codex e do
+Antigravity.
 
 <p align="center">
   <img src="assets/screenshots/hero.png" width="560" alt="O gato na barra de tarefas com o popup de limites aberto">
@@ -26,7 +27,7 @@ Dê um nome pro gato e escolha uma das 7 raças, ou qualquer outra cor:
 
 *As imagens são mockups do design.*
 
-## Instalar
+## Instalar no Windows
 
 Você tem duas opções:
 
@@ -121,25 +122,50 @@ passos 4 e 5.
 O Controle Inteligente de Aplicativos também pode bloquear a compilação local.
 Se isso acontecer, vale a mesma orientação da opção 1.
 
-### Depois de instalar
+## Instalar no Mac
 
-- Os provedores que já estão logados neste PC se conectam sozinhos. Para
-  conectar ou desconectar os outros, clique com o botão direito no ícone da
-  bandeja e escolha **Gerenciar provedores…**.
-- Para iniciar junto com o Windows, clique com o botão direito no ícone da
-  bandeja e marque **Iniciar com o Windows**.
+1. Na página de
+   [Releases](https://github.com/EnzoBonomi01/TokenKitty/releases/latest),
+   baixe `tokenkitty-macos.zip` e abra o arquivo.
+2. Arraste o **TokenKitty** para a pasta **Aplicativos** e abra o app.
+3. O app não é assinado pela Apple, então o macOS bloqueia a primeira abertura.
+   Feche o aviso, vá em **Ajustes do Sistema → Privacidade e Segurança** e, no
+   fim da página, clique em **Abrir Mesmo Assim**.
 
-### Requisitos dos provedores
+Para compilar a partir do seu fork, instale o
+[Rust](https://rust-lang.org/tools/install/) e as ferramentas da Apple
+(`xcode-select --install`). Depois, na pasta do projeto, rode os comandos abaixo
+e arraste o **TokenKitty** para a pasta **Aplicativos**:
 
-- Windows 10 ou 11 (x64).
-- Para cada provedor, a ferramenta oficial já logada neste PC
+```bash
+bash scripts/package-macos.sh
+open target/macos
+```
+
+## Depois de instalar
+
+- Os provedores que já estão logados neste computador se conectam sozinhos.
+  Para conectar ou desconectar os outros, clique com o botão direito no ícone da
+  bandeja (no Mac, clique no gato da barra de menus) e escolha **Gerenciar
+  provedores…**.
+- Para abrir o gato junto com o computador, marque **Iniciar com o Windows** ou
+  **Abrir ao iniciar sessão** nesse mesmo menu.
+
+### Requisitos
+
+- Windows 10 ou 11 (x64), ou macOS 13 ou mais novo (Apple Silicon ou Intel).
+- Para cada provedor, a ferramenta oficial já logada neste computador
   (Claude Code, Codex CLI ou Antigravity). O TokenKitty atualiza os limites
   da conta ativa a cada 3 minutos.
 
 ## Onde ficam os dados
 
+No Windows:
+
 - Configuração: `%APPDATA%\TokenKitty\config.json`
 - Cópia privada do Antigravity CLI (opcional): `%LOCALAPPDATA%\TokenKitty\bin`
+
+No Mac, os dois ficam em `~/Library/Application Support/TokenKitty`.
 
 ## Desenvolvimento
 
@@ -160,8 +186,8 @@ cargo test --workspace
 ## Publicar uma versão
 
 Crie e envie uma tag `v*` (por exemplo `v0.1.0`). O workflow
-[`release.yml`](.github/workflows/release.yml) compila o executável no Windows
-e anexa o `.zip` a uma Release do GitHub.
+[`release.yml`](.github/workflows/release.yml) compila o app no macOS e no
+Windows e anexa os dois `.zip` a uma Release do GitHub.
 
 ## Licença
 

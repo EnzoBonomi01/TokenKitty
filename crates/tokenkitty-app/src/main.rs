@@ -1,21 +1,40 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Other systems only run the tests of the shared modules.
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
-#[cfg(windows)]
+/// How the texts call the computer they run on, for use inside `concat!`.
+#[cfg(target_os = "macos")]
+macro_rules! computer {
+    () => {
+        "Mac"
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! computer {
+    () => {
+        "PC"
+    };
+}
+
 mod agy;
-#[cfg(windows)]
 mod claude;
-#[cfg(windows)]
+mod cli;
 mod codex;
 mod collectors;
 mod customize;
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+mod macos;
 mod monitor;
+mod pet;
 mod popup;
+mod provider_page;
 #[cfg(windows)]
 mod provider_window;
+#[cfg(windows)]
 mod tray;
 mod ui;
 mod welcome;
+#[cfg(any(windows, test))]
 mod win32;
 
 use tokenkitty_core::breed::{CatBreed, Rgba, parse_hex_color};
@@ -101,17 +120,19 @@ fn main() {
 
     if let Some(src_path) = cli.import_antigravity.as_deref() {
         let dst = collectors::antigravity_snapshot_path();
-        #[cfg(windows)]
         let had_snapshot = dst.is_file();
         if let Err(err) = collectors::import_antigravity_file(src_path, &dst) {
             eprintln!("Erro ao importar cota do Antigravity: {err}");
             std::process::exit(1);
         }
-        #[cfg(windows)]
-        if let Err(err) = win32::enable_import(had_snapshot) {
+        if let Err(err) = monitor::enable_import(had_snapshot) {
             eprintln!("Não foi possível ativar a cota importada: {err}");
             std::process::exit(1);
         }
+        #[cfg(windows)]
+        win32::announce_import();
+        #[cfg(target_os = "macos")]
+        macos::announce_import();
         return;
     }
 
@@ -149,13 +170,8 @@ fn main() {
         }
     }
 
-    #[cfg(not(windows))]
-    {
-        let _ = (
-            cli,
-            collectors::collect_local(tokenkitty_core::usage::Provider::Antigravity),
-        );
-    }
+    #[cfg(target_os = "macos")]
+    macos::run_app(cli);
 }
 
 #[cfg(test)]

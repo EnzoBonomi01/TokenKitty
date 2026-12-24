@@ -10,6 +10,7 @@ pub const HEIGHT_PRESET: i32 = 525;
 pub const HEIGHT_CUSTOM: i32 = 569;
 
 /// Posted to the owner when the user clicks "Salvar"; read the values with `take_customize_result`.
+#[cfg(windows)]
 pub const WM_CUSTOMIZE_SAVED: u32 = 0x8000 + 7; // WM_APP + 7
 
 /// Lilac used in Figma when "Outra cor" is picked for the first time.
@@ -136,6 +137,26 @@ pub const fn resized_top(top: i32, was_custom: bool, custom: bool) -> i32 {
     top + window_height(was_custom) - window_height(custom)
 }
 
+/// HSV color with fixed saturation/value, matching the Figma angular gradient stops.
+pub fn hue_color(hue: f32) -> Rgba {
+    let (s, v) = (0.65_f32, 0.95_f32);
+    let sector = (hue * 6.0).floor();
+    let f = hue * 6.0 - sector;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - f * s);
+    let t = v * (1.0 - (1.0 - f) * s);
+    let (r, g, b) = match sector as i32 % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    let to_u8 = |c: f32| (c * 255.0).round() as u8;
+    Rgba::rgb(to_u8(r), to_u8(g), to_u8(b))
+}
+
 #[cfg(windows)]
 pub use imp::{
     close_customize, customize_pre_translate, is_customize_open, open_customize,
@@ -147,8 +168,8 @@ mod imp {
     use super::{
         CLOSE_BUTTON, CUSTOM_TILE, CustomizeResult, DEFAULT_CUSTOM_COLOR, HEX_BOX, Hit, NAME_BOX,
         PICK_BUTTON, SWATCH, TILE_LABELS, TITLE_BAR_H, WINDOW_WIDTH, WM_CUSTOMIZE_SAVED,
-        cancel_rect, coat_for_tile, hit_test, resized_top, save_rect, tile_for_coat, tile_rect,
-        window_height,
+        cancel_rect, coat_for_tile, hit_test, hue_color, resized_top, save_rect, tile_for_coat,
+        tile_rect, window_height,
     };
     use crate::ui::{self, colorref, palette, to_wide};
     use std::cell::RefCell;
@@ -755,26 +776,6 @@ mod imp {
                 }
             }
         }
-    }
-
-    /// HSV color with fixed saturation/value, matching the Figma angular gradient stops.
-    fn hue_color(hue: f32) -> Rgba {
-        let (s, v) = (0.65_f32, 0.95_f32);
-        let sector = (hue * 6.0).floor();
-        let f = hue * 6.0 - sector;
-        let p = v * (1.0 - s);
-        let q = v * (1.0 - f * s);
-        let t = v * (1.0 - (1.0 - f) * s);
-        let (r, g, b) = match sector as i32 % 6 {
-            0 => (v, t, p),
-            1 => (q, v, p),
-            2 => (p, v, t),
-            3 => (p, q, v),
-            4 => (t, p, v),
-            _ => (v, p, q),
-        };
-        let to_u8 = |c: f32| (c * 255.0).round() as u8;
-        Rgba::rgb(to_u8(r), to_u8(g), to_u8(b))
     }
 
     unsafe fn render(hwnd: HWND, target: HDC) {

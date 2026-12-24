@@ -1,6 +1,8 @@
 use crate::agy::{self, Action, Issue, Progress, Step};
 use crate::codex;
-use crate::collectors::{antigravity_snapshot_path, collect_local, now_unix_secs, user_home_dir};
+use crate::collectors::{
+    antigravity_snapshot_path, app_data_dir, collect_local, now_unix_secs, user_home_dir,
+};
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -88,6 +90,17 @@ pub fn save_selection(
     next.save_to(path)?;
     *config = next;
     Ok(())
+}
+
+/// Turns on the imported Antigravity quota from the command line.
+pub fn enable_import(had_snapshot: bool) -> std::io::Result<()> {
+    let path = app_data_dir().join("config.json");
+    let mut config = AppConfig::load_from(&path);
+    let mut settings = config
+        .providers
+        .unwrap_or_else(|| initial_settings(path.is_file() || had_snapshot));
+    settings.antigravity = AntigravityMode::Manual;
+    save_selection(&mut config, &path, settings)
 }
 
 fn update(snapshot: &mut UsageSnapshot, usage: ProviderUsage) {
@@ -297,7 +310,7 @@ impl Monitor {
                 };
                 self.page = Page::Prompt(job.provider, issue, retry)
             }
-            // Found on this PC. A failed save just means it is looked for again next time.
+            // Found on this computer. A failed save just means it is looked for again next time.
             (Kind::Detect, Ok(usage)) => {
                 let _ = self.enable(usage, false, config, path, snapshot);
             }

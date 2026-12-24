@@ -1,9 +1,11 @@
 //! Use the official CLI only. Authentication and its credentials stay with Antigravity.
+use crate::cli;
 use crate::collectors::{local_utc_offset_secs, now_unix_secs, parse_antigravity_cli_json};
 use std::io::{BufRead, BufReader, Read};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
+#[cfg(not(windows))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokenkitty_core::usage::ProviderUsage;
@@ -31,6 +33,7 @@ fn failed() -> Issue {
     )
 }
 
+#[cfg(windows)]
 fn find_cli() -> Option<PathBuf> {
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     [
@@ -44,6 +47,22 @@ fn find_cli() -> Option<PathBuf> {
             .map(|d| d.join("agy.exe")),
     )
     .find(|p| p.is_file())
+}
+
+/// Where the copy TokenKitty installs lives, apart from the user's own CLI.
+#[cfg(not(windows))]
+fn private_dir() -> PathBuf {
+    crate::collectors::app_data_dir().join("bin")
+}
+
+#[cfg(not(windows))]
+fn find_cli() -> Option<PathBuf> {
+    let private = private_dir().join("agy");
+    if private.is_file() {
+        Some(private)
+    } else {
+        cli::find("agy")
+    }
 }
 
 /// What a connection is doing right now. The worker writes it, the setup window reads it.
@@ -77,7 +96,7 @@ fn megabytes(done: u64, total: u64) -> String {
 impl Step {
     pub fn text(self) -> String {
         match self {
-            Self::Find => "Procurando o Antigravity CLI neste PC…".into(),
+            Self::Find => concat!("Procurando o Antigravity CLI neste ", computer!(), "…").into(),
             Self::Manifest => "Buscando a versão mais recente do Antigravity CLI no Google…".into(),
             Self::Download { done, total } if total > 0 => format!(
                 "Baixando o Antigravity CLI: {} ({}%).",
@@ -91,7 +110,9 @@ impl Step {
             Self::Save => "Salvando o Antigravity CLI na pasta do TokenKitty…".into(),
             Self::Version => "Conferindo a versão do Antigravity CLI…".into(),
             Self::Login => "Entrando… Conclua o login no navegador. O gato vai buscar seus limites automaticamente.".into(),
-            Self::Usage => "Consultando os limites da conta ativa neste PC…".into(),
+            Self::Usage => {
+                concat!("Consultando os limites da conta ativa neste ", computer!(), "…").into()
+            }
         }
     }
 
@@ -156,9 +177,12 @@ const INSTALL_SECONDS: u64 = 15 * 60;
 fn install_failed(step: Step, stop: Option<Stop>) -> Issue {
     let timeout = stop == Some(Stop::Timeout);
     Issue::Retry(match step {
-        _ if stop == Some(Stop::Spawn) => {
-            "Não foi possível abrir o PowerShell para instalar o Antigravity CLI.".into()
+        _ if stop == Some(Stop::Spawn) => if cfg!(windows) {
+            "Não foi possível abrir o PowerShell para instalar o Antigravity CLI."
+        } else {
+            "Não foi possível abrir o shell do sistema para instalar o Antigravity CLI."
         }
+        .into(),
         Step::Find | Step::Manifest if timeout => "O Google não respondeu ao buscar a versão do Antigravity CLI. Verifique a conexão e tente novamente.".into(),
         Step::Find | Step::Manifest => "Não foi possível consultar a versão do Antigravity CLI no Google. Verifique a conexão e tente novamente.".into(),
         Step::Download { done, total } if timeout => format!(
@@ -208,10 +232,8 @@ pub(crate) fn run(
     if owner.upgrade().is_none() {
         return Err(Stop::Cancelled);
     }
-    let mut child = Command::new(exe)
+    let mut child = cli::command(exe)
         .args(args)
-        .current_dir(std::env::temp_dir())
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -256,9 +278,9 @@ pub(crate) fn run(
                 std::thread::sleep(Duration::from_millis(100));
             }
             waited => {
-                let _ = child.kill();
-                let _ = child.wait();
+                cli::stop(&mut child);
                 // Terminating PowerShell also skips the installer's finally block.
+                #[cfg(windows)]
                 if args.contains(&"-Command")
                     && let Some(local) = std::env::var_os("LOCALAPPDATA")
                 {
@@ -314,6 +336,53 @@ fn usage_error(response: &str, can_login: bool) -> Issue {
     failed()
 }
 
+/// Downloads the official CLI from Google. The script reports each step on stdout.
+#[cfg(windows)]
+fn install(owner: &Weak<()>, progress: &Arc<Progress>) -> Result<(ExitStatus, String), Stop> {
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or(Stop::Spawn)?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    run(
+        &shell,
+        &[
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("install-agy.ps1"),
+        ],
+        INSTALL_SECONDS,
+        owner,
+        Some(progress),
+    )
+}
+
+/// Downloads the official CLI from Google. The script reports each step on stdout.
+#[cfg(not(windows))]
+fn install(owner: &Weak<()>, progress: &Arc<Progress>) -> Result<(ExitStatus, String), Stop> {
+    static RUNS: AtomicU64 = AtomicU64::new(0);
+    let run_id = RUNS.fetch_add(1, Ordering::Relaxed);
+    let dir = private_dir();
+    // Unique, because a cancelled install may still be stopping when the next one starts.
+    let staging = dir.join(format!("agy-{}-{run_id}.tmp", std::process::id()));
+    let target = dir.join("agy");
+    let result = run(
+        Path::new("/bin/sh"),
+        &[
+            "-c",
+            include_str!("install-agy.sh"),
+            "install-agy",
+            &staging.to_string_lossy(),
+            &target.to_string_lossy(),
+        ],
+        INSTALL_SECONDS,
+        owner,
+        Some(progress),
+    );
+    // The script never gets to clean up when it is stopped, so do it here for every outcome.
+    let _ = std::fs::remove_dir_all(staging);
+    result
+}
+
 pub fn collect(
     action: Action,
     owner: &Weak<()>,
@@ -321,22 +390,7 @@ pub fn collect(
 ) -> Result<ProviderUsage, Issue> {
     if action == Action::Install {
         progress.set(Step::Manifest);
-        let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or_else(failed)?)
-            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let installed = run(
-            &shell,
-            &[
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                include_str!("install-agy.ps1"),
-            ],
-            INSTALL_SECONDS,
-            owner,
-            Some(progress),
-        );
-        match installed {
+        match install(owner, progress) {
             Ok((status, _)) if status.success() => {}
             Ok(_) => return Err(install_failed(progress.get(), None)),
             Err(Stop::Cancelled) => return Err(failed()),
@@ -347,7 +401,12 @@ pub fn collect(
     let missing = || {
         if action == Action::Install {
             Issue::Retry(
-                "O Antigravity CLI foi baixado, mas não abriu neste PC. Tente novamente.".into(),
+                concat!(
+                    "O Antigravity CLI foi baixado, mas não abriu neste ",
+                    computer!(),
+                    ". Tente novamente."
+                )
+                .into(),
             )
         } else {
             Issue::Install
@@ -476,7 +535,10 @@ mod tests {
         assert!(text(install_failed(partial, None)).contains("falhou em 96 de 300 MB"));
         assert!(text(install_failed(Step::Verify, None)).contains("integridade"));
         assert!(text(install_failed(Step::Save, None)).contains("permissão"));
-        assert!(text(install_failed(partial, Some(Stop::Spawn))).contains("PowerShell"));
+        assert!(
+            text(install_failed(partial, Some(Stop::Spawn)))
+                .contains("para instalar o Antigravity CLI")
+        );
         assert!(text(stopped(Step::Login, Stop::Timeout)).contains("3 minutos"));
         assert!(text(stopped(Step::Usage, Stop::Timeout)).contains("demorou"));
     }

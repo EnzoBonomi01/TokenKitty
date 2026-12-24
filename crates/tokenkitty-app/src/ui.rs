@@ -1,5 +1,6 @@
 //! Direct2D/DirectWrite helpers shared by the popup, "Personalizar gatinho" and the welcome balloon.
 
+#[cfg(windows)]
 use tokenkitty_core::breed::Rgba;
 
 /// Palette from Figma page `03 · Popup de limites`.
@@ -29,11 +30,13 @@ pub const PENCIL_OUTLINE: [(f32, f32); 5] =
 pub const PENCIL_LINE: [(f32, f32); 2] = [(7.0, 3.0), (9.0, 5.0)];
 
 /// Encodes a string as a NUL-terminated UTF-16 buffer for Win32 calls.
+#[cfg(windows)]
 pub fn to_wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// COLORREF value (`0x00BBGGRR`) for GDI calls.
+#[cfg(windows)]
 pub const fn colorref(c: Rgba) -> u32 {
     (c.b as u32) << 16 | (c.g as u32) << 8 | c.r as u32
 }

@@ -33,9 +33,17 @@ pub fn local_utc_offset_secs() -> i64 {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 pub fn local_utc_offset_secs() -> i64 {
-    0
+    let now = now_unix_secs() as libc::time_t;
+    unsafe {
+        let mut local = std::mem::zeroed::<libc::tm>();
+        if libc::localtime_r(&now, &mut local).is_null() {
+            0
+        } else {
+            local.tm_gmtoff
+        }
+    }
 }
 
 pub fn user_home_dir() -> Option<PathBuf> {
@@ -45,10 +53,14 @@ pub fn user_home_dir() -> Option<PathBuf> {
 }
 
 pub fn app_data_dir() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(user_home_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
+    let base = if cfg!(target_os = "macos") {
+        user_home_dir().map(|home| home.join("Library/Application Support"))
+    } else {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(user_home_dir)
+    };
+    base.unwrap_or_else(|| PathBuf::from("."))
         .join(APP_DIR_NAME)
 }
 
@@ -148,7 +160,7 @@ struct ClaudeUsageBucket {
     resets_at: Option<String>,
 }
 
-/// The result of reading the Claude Code login on this PC.
+/// The result of reading the Claude Code login on this computer.
 #[derive(Debug, PartialEq)]
 pub enum ClaudeRead {
     Usage(ProviderUsage),
@@ -162,9 +174,15 @@ const CLAUDE_UNAUTHORIZED: &str = "unauthorized";
 
 pub fn read_claude(home: &Path, now_unix: i64, offset_secs: i64) -> ClaudeRead {
     let cred_path = home.join(".claude").join(".credentials.json");
-    let Some(oauth) = fs::read_to_string(&cred_path)
+    fs::read_to_string(&cred_path).map_or(ClaudeRead::SignIn, |raw| {
+        read_claude_login(&raw, now_unix, offset_secs)
+    })
+}
+
+/// Reads the limits with the login in `raw`, the JSON Claude Code saves.
+pub fn read_claude_login(raw: &str, now_unix: i64, offset_secs: i64) -> ClaudeRead {
+    let Some(oauth) = serde_json::from_str::<ClaudeCredentialsFile>(raw)
         .ok()
-        .and_then(|raw| serde_json::from_str::<ClaudeCredentialsFile>(&raw).ok())
         .and_then(|parsed| parsed.claude_ai_oauth)
     else {
         return ClaudeRead::SignIn;
@@ -261,6 +279,15 @@ pub fn parse_claude_usage_response(
     }
 }
 
+fn check_claude_status(status_code: u32) -> Result<(), String> {
+    match status_code {
+        200 => Ok(()),
+        401 | 403 => Err(CLAUDE_UNAUTHORIZED.to_string()),
+        429 => Err("Limite temporário de consulta (429)".to_string()),
+        _ => Err(format!("Claude retornou HTTP {status_code}")),
+    }
+}
+
 #[cfg(windows)]
 fn fetch_claude_usage_json(access_token: &str) -> Result<String, String> {
     use windows::Win32::Networking::WinHttp::{
@@ -340,15 +367,7 @@ fn fetch_claude_usage_json(access_token: &str) -> Result<String, String> {
             &mut status_len,
             std::ptr::null_mut(),
         );
-        if status_code == 401 || status_code == 403 {
-            return Err(CLAUDE_UNAUTHORIZED.to_string());
-        }
-        if status_code == 429 {
-            return Err("Limite temporário de consulta (429)".to_string());
-        }
-        if status_code != 200 {
-            return Err(format!("Claude retornou HTTP {status_code}"));
-        }
+        check_claude_status(status_code)?;
 
         let mut body = Vec::new();
         loop {
@@ -380,9 +399,25 @@ fn fetch_claude_usage_json(access_token: &str) -> Result<String, String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn fetch_claude_usage_json(access_token: &str) -> Result<String, String> {
+    let (status_code, body) = crate::macos::http::get(
+        "https://api.anthropic.com/api/oauth/usage",
+        &[
+            ("User-Agent", "claude-code/2.1.0"),
+            ("Authorization", &format!("Bearer {access_token}")),
+            ("anthropic-beta", "oauth-2025-04-20"),
+            ("Content-Type", "application/json"),
+        ],
+    )
+    .ok_or("Sem conexão com Claude")?;
+    check_claude_status(status_code)?;
+    String::from_utf8(body).map_err(|_| "Resposta UTF-8 inválida do Claude".to_string())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn fetch_claude_usage_json(_access_token: &str) -> Result<String, String> {
-    Err("Coleta HTTP disponível apenas no Windows".to_string())
+    Err("Coleta HTTP indisponível neste sistema".to_string())
 }
 
 // ---------- Codex local fallback (session rollout JSONL) ----------
@@ -421,7 +456,7 @@ struct CodexBucket {
 
 /// A session file older than the five-hour window cannot tell the current limits.
 const CODEX_FILE_MAX_AGE_SECS: i64 = 5 * 3600;
-pub const CODEX_LOCAL_NOTE: &str = "Dados do último uso do Codex neste PC";
+pub const CODEX_LOCAL_NOTE: &str = concat!("Dados do último uso do Codex neste ", computer!());
 
 fn collect_codex(codex_home: &Path, now_unix: i64, offset_secs: i64) -> ProviderUsage {
     let sessions_root = codex_home.join("sessions");
@@ -720,7 +755,6 @@ fn metric_from_reset(
     LimitMetric::new(label, short, effective_pct, reset)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn parse_antigravity_cli_json(
     raw: &str,
     now_unix: i64,
@@ -1030,6 +1064,20 @@ mod tests {
         let usage = collect_claude(&home, now, 0);
         assert_eq!(usage.status_note.as_deref(), Some(CLAUDE_SIGN_IN_NOTE));
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn claude_http_status_says_what_the_user_must_do() {
+        assert_eq!(check_claude_status(200), Ok(()));
+        for rejected in [401, 403] {
+            assert_eq!(
+                check_claude_status(rejected),
+                Err(CLAUDE_UNAUTHORIZED.to_string())
+            );
+        }
+        assert!(check_claude_status(429).unwrap_err().contains("429"));
+        // A redirect is never followed with the token, so it shows up as a failure too.
+        assert!(check_claude_status(302).unwrap_err().contains("302"));
     }
 
     #[test]

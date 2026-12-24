@@ -1,4 +1,6 @@
 //! Use the official Claude Code CLI only. Login and its credentials stay with Claude Code.
+#[cfg(not(windows))]
+use crate::agy::Stop;
 use crate::agy::{Action, Issue, Progress, Step, run};
 #[cfg(not(windows))]
 use crate::cli;
@@ -113,6 +115,10 @@ fn sign_in(cli: &Path, owner: &Weak<()>) -> Result<(), Issue> {
     }
 }
 
+/// The script Terminal runs. The login only starts while this file is there.
+#[cfg(not(windows))]
+const LOGIN_SCRIPT: &str = "login.command";
+
 // Runs in Terminal: if the browser cannot hand the login back, the CLI asks the user
 // to paste a code there.
 #[cfg(not(windows))]
@@ -122,21 +128,24 @@ fn sign_in(cli: &Path, owner: &Weak<()>) -> Result<(), Issue> {
     let run_id = RUNS.fetch_add(1, Ordering::Relaxed);
     let dir =
         std::env::temp_dir().join(format!("tokenkitty-login-{}-{run_id}", std::process::id()));
-    let script = dir.join("login.command");
+    let script = dir.join(LOGIN_SCRIPT);
     let written = std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&dir)
         .and_then(|()| std::fs::write(&script, login_script(cli, &dir)))
         .and_then(|()| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)));
     let opened = written.is_ok()
-        && run(
+        && match run(
             Path::new("/usr/bin/open"),
             &["-a", "Terminal", &script.to_string_lossy()],
             15,
             owner,
             None,
-        )
-        .is_ok_and(|(status, _)| status.success());
+        ) {
+            Ok((status, _)) => status.success(),
+            // Terminal may already have the script, so there may be a login to stop.
+            Err(stop) => stop == Stop::Cancelled,
+        };
     let result = if opened {
         wait_for_login(&dir, owner, Duration::from_secs(LOGIN_SECONDS))
     } else {
@@ -148,13 +157,20 @@ fn sign_in(cli: &Path, owner: &Weak<()>) -> Result<(), Issue> {
     result
 }
 
-/// Tells `dir` which process runs the login and, at the end, how it went.
+/// Tells `dir` which process runs the login and, at the end, how it went. The CLI's own folder
+/// goes on PATH, because npm installs it as a script for the `node` next to it.
 #[cfg(not(windows))]
 fn login_script(cli: &Path, dir: &Path) -> String {
     let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
     format!(
-        "#!/bin/sh\ncd {} || exit 1\necho $$ > pid\n{} auth login --claudeai\necho $? > result\nmv result status\n",
+        "#!/bin/sh\n\
+         cd {} || exit 1\n\
+         echo $$ > pid && [ -f {LOGIN_SCRIPT} ] || exit 1\n\
+         PATH={}:$PATH {} auth login --claudeai\n\
+         echo $? > result\n\
+         mv result status\n",
         quote(dir),
+        quote(cli.parent().unwrap_or(cli)),
         quote(cli),
     )
 }
@@ -170,6 +186,12 @@ fn wait_for_login(dir: &Path, owner: &Weak<()>, limit: Duration) -> Result<(), I
     };
     let deadline = Instant::now() + limit;
     loop {
+        let cancelled = owner.strong_count() == 0;
+        let give_up = cancelled || Instant::now() >= deadline;
+        if give_up {
+            // A script that did not write its pid yet will miss this file and end by itself.
+            let _ = std::fs::remove_file(dir.join(LOGIN_SCRIPT));
+        }
         // Look for the process first: one that just ended has already written its status.
         let pid = read("pid");
         let closed = pid.is_some_and(|pid| unsafe { libc::kill(pid, 0) } != 0);
@@ -179,8 +201,7 @@ fn wait_for_login(dir: &Path, owner: &Weak<()>, limit: Duration) -> Result<(), I
             None if closed => return Err(not_finished()),
             None => {}
         }
-        let cancelled = owner.strong_count() == 0;
-        if cancelled || Instant::now() >= deadline {
+        if give_up {
             if let Some(pid) = pid {
                 // Terminal's shell gives the script a process group of its own.
                 unsafe {
@@ -309,23 +330,44 @@ mod tests {
         assert_eq!(keychain_text(String::new()), "");
     }
 
-    /// Runs the login script with a fake CLI, as Terminal would, and follows it.
+    /// A login folder with a fake CLI, as `sign_in` leaves it for Terminal.
     #[cfg(unix)]
-    fn terminal_login(name: &str, fake_cli: &str, owner: Arc<()>) -> (Result<(), Issue>, String) {
+    fn login_dir(name: &str, fake_cli: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        use std::os::unix::process::CommandExt;
         // A space and a quote, as in "/Users/ana/João's Mac/claude".
         let dir = std::env::temp_dir().join(format!("tokenkitty's {name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let cli = dir.join("fake claude");
-        std::fs::write(&cli, format!("#!/bin/sh\necho \"$@\" > args\n{fake_cli}\n")).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut terminal = std::process::Command::new("/bin/sh")
-            .args(["-c", &login_script(&cli, &dir)])
+        // Like npm's: a script for a program that only its own folder has.
+        let cli = format!("#!/usr/bin/env fake-node\necho \"$@\" > args\n{fake_cli}\n");
+        for (name, text) in [
+            ("fake-node", "#!/bin/sh\nexec /bin/sh \"$@\"\n"),
+            ("fake claude", &cli),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+            let executable = std::fs::Permissions::from_mode(0o700);
+            std::fs::set_permissions(dir.join(name), executable).unwrap();
+        }
+        std::fs::write(dir.join(LOGIN_SCRIPT), "").unwrap();
+        dir
+    }
+
+    /// Runs the login script, already read from its file, as Terminal would.
+    #[cfg(unix)]
+    fn terminal(dir: &Path) -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &login_script(&dir.join("fake claude"), dir)])
             .process_group(0)
             .spawn()
-            .unwrap();
+            .unwrap()
+    }
+
+    /// Follows a login in Terminal to its end.
+    #[cfg(unix)]
+    fn terminal_login(name: &str, fake_cli: &str, owner: Arc<()>) -> (Result<(), Issue>, String) {
+        let dir = login_dir(name, fake_cli);
+        let mut terminal = terminal(&dir);
         while !dir.join("args").is_file() {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -358,5 +400,18 @@ mod tests {
             Err(not_finished())
         );
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_login_cancelled_while_terminal_opens_never_starts() {
+        let dir = login_dir("early", "exit 0");
+        assert_eq!(
+            wait_for_login(&dir, &Weak::new(), Duration::from_secs(20)),
+            Err(not_finished())
+        );
+        assert!(!terminal(&dir).wait().unwrap().success());
+        assert!(!dir.join("args").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -295,7 +295,8 @@ pub fn pencil(c: Rgba, x: f32, y: f32, size: f32) {
 
 /// Row-major pixel art as an sRGB bitmap.
 pub fn bitmap(pixels: &[Rgba], width: usize) -> Option<Retained<NSBitmapImageRep>> {
-    let bytes: Vec<u8> = pixels
+    let height = pixels.len() / width;
+    let bytes: Vec<u8> = pixels[..width * height]
         .iter()
         .flat_map(|p| {
             let [b, g, r, a] = p.to_premultiplied_bgra();
@@ -308,7 +309,7 @@ pub fn bitmap(pixels: &[Rgba], width: usize) -> Option<Retained<NSBitmapImageRep
             NSBitmapImageRep::alloc(),
             std::ptr::null_mut(),
             width as isize,
-            (pixels.len() / width) as isize,
+            height as isize,
             8,
             4,
             true,

@@ -682,9 +682,9 @@ fn present_cat() {
 }
 
 /// Where the event happened, which the pointer may have left since.
-fn event_point(event: &NSEvent) -> (i32, i32) {
-    let p = CGEvent::location(event.CGEvent().as_deref());
-    (p.x.round() as i32, p.y.round() as i32)
+fn event_point(event: &NSEvent) -> Option<(i32, i32)> {
+    let p = CGEvent::location(Some(&*event.CGEvent()?));
+    Some((p.x.round() as i32, p.y.round() as i32))
 }
 
 fn cat_mouse(kind: Mouse, x: f32, y: f32, event: &NSEvent) {
@@ -693,9 +693,12 @@ fn cat_mouse(kind: Mouse, x: f32, y: f32, event: &NSEvent) {
     match kind {
         Mouse::Down | Mouse::Menu if !on_cat => {}
         Mouse::Down if !event.modifierFlags().contains(control) => {
+            let Some(start) = event_point(event) else {
+                return;
+            };
             with_app(|a| {
                 a.press = Some(Press {
-                    start: event_point(event),
+                    start,
                     dragging: false,
                 });
             });
@@ -707,8 +710,11 @@ fn cat_mouse(kind: Mouse, x: f32, y: f32, event: &NSEvent) {
             }
         }
         Mouse::Drag => {
+            let Some(at) = event_point(event) else {
+                return;
+            };
             let dragged = with_app(|a| {
-                let dragged = a.drag_to(event_point(event));
+                let dragged = a.drag_to(at);
                 a.update_frame();
                 dragged
             });
@@ -718,7 +724,7 @@ fn cat_mouse(kind: Mouse, x: f32, y: f32, event: &NSEvent) {
                 present_cat();
             }
         }
-        Mouse::Up => release_cat(Some(event_point(event))),
+        Mouse::Up => release_cat(event_point(event)),
         Mouse::Move | Mouse::Leave => {}
     }
 }

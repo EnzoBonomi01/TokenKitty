@@ -2,6 +2,9 @@
 # Each `stage`, `size` and `got` line on stdout drives the progress shown in the setup window.
 # $1: folder for the download, removed by TokenKitty afterwards. $2: where the CLI goes.
 set -eu
+# Only the tools that come with macOS. `curl -q` skips the user's .curlrc, which could turn off
+# the certificate check.
+PATH=/usr/bin:/bin
 staging=$1
 target=$2
 
@@ -12,7 +15,7 @@ case $(uname -m) in
 esac
 mkdir -p "$staging"
 manifest=$staging/manifest.json
-curl -fsS --proto '=https' --max-time 20 -o "$manifest" \
+curl -q -fsS --proto '=https' --max-time 20 -o "$manifest" \
     "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_$arch.json"
 url=$(plutil -extract url raw -o - "$manifest")
 sha512=$(plutil -extract sha512 raw -o - "$manifest")
@@ -28,7 +31,7 @@ esac
 echo 'stage download'
 archive=$staging/agy.tar.gz
 # Gives up when nothing arrives for 30 seconds. Redirects are not followed.
-curl -fsS --proto '=https' --connect-timeout 30 --speed-limit 1 --speed-time 30 \
+curl -q -fsS --proto '=https' --connect-timeout 30 --speed-limit 1 --speed-time 30 \
     -D "$staging/headers" -o "$archive" "$url" &
 download=$!
 size=

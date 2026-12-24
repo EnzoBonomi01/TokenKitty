@@ -268,6 +268,10 @@ fn pick_color() {
     picker.setContinuous(true);
     picker.setHidesOnDeactivate(false);
     picker.setLevel(NSFloatingWindowLevel + 1);
+    // On every desktop the editor is on, and over full screen apps when the editor is.
+    if let Some(spaces) = with_window(|w| w.panel.window.collectionBehavior()) {
+        picker.setCollectionBehavior(spaces);
+    }
     picker.setColor(&canvas::color(color));
     // SAFETY: the app delegate answers `colorPicked:` and lives as long as the app.
     unsafe {

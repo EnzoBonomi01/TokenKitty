@@ -6,6 +6,7 @@ use crate::collectors::{
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use tokenkitty_core::config::{AntigravityMode, AppConfig, Providers};
 use tokenkitty_core::usage::{Provider, ProviderUsage, UsageSnapshot};
 
@@ -206,12 +207,22 @@ impl Monitor {
     }
 
     pub fn shutdown(&mut self) {
-        for job in self.jobs.drain(..) {
-            drop(job.owner);
-            if job.provider == Provider::Antigravity {
-                // Let the worker stop a pending browser login / download before process exit.
-                let _ = job.handle.join();
-            }
+        // Losing its owner makes a worker stop the CLI or download it started. Reading Claude's
+        // limits is a request to a server, which leaves nothing behind.
+        let stopping: Vec<_> = self
+            .jobs
+            .drain(..)
+            .filter(|job| job.kind == Kind::Connect || job.provider != Provider::Claude)
+            .map(|job| {
+                drop(job.owner);
+                job.handle
+            })
+            .collect();
+        // Let that happen before the process exits. The limit is for a login that just ended and
+        // went on to that request, which cannot be interrupted.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !stopping.iter().all(JoinHandle::is_finished) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -573,6 +584,26 @@ mod tests {
         monitor.cancel();
         assert!(monitor.jobs.is_empty());
         assert_eq!(monitor.page, Page::List);
+    }
+
+    #[test]
+    fn quitting_waits_for_a_login_to_stop() {
+        let stopped = Arc::new(());
+        let mut job = fake(Provider::Claude, Kind::Connect, Err(Issue::Login));
+        let (owner, held) = (Arc::downgrade(&job.owner), stopped.clone());
+        job.handle = std::thread::spawn(move || {
+            while owner.strong_count() > 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // Stopping the CLI and removing its files takes a moment.
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+            Err(Issue::Login)
+        });
+        let mut monitor = Monitor::default();
+        monitor.jobs.push(job);
+        monitor.shutdown();
+        assert_eq!(Arc::strong_count(&stopped), 1);
     }
 
     #[test]

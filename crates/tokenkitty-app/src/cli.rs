@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Child, Command};
 
 #[cfg(unix)]
-pub use unix::{dirs, find};
+pub use unix::{dirs, find, remove_dir};
 
 /// A CLI that runs in the background. Stop it with [`stop`].
 pub fn command(exe: &Path) -> Command {
@@ -43,6 +43,7 @@ pub fn stop(child: &mut Child) {
 mod unix {
     use crate::collectors::user_home_dir;
     use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
 
     /// Where a CLI may be, best place first. An app opened from Finder gets a PATH with none of
     /// the folders people install tools in, so the usual ones are listed here.
@@ -54,6 +55,15 @@ mod unix {
                 .filter(|d| d.is_absolute()),
         );
         dirs
+    }
+
+    /// Removes the folder of a CLI that was just stopped. Its processes take a moment to end, and
+    /// a file they still write in the middle of this would keep the folder there.
+    pub fn remove_dir(dir: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while std::fs::remove_dir_all(dir).is_err() && dir.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     pub fn find(name: &str) -> Option<PathBuf> {
@@ -143,5 +153,21 @@ mod tests {
         // The pipe only ends once no process holds it.
         out.read_to_string(&mut text).unwrap();
         assert!(stopping.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_folder_goes_away_even_while_a_cli_still_writes_to_it() {
+        let dir = std::env::temp_dir().join(format!("tokenkitty-remove-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let writing = dir.clone();
+        let cli = std::thread::spawn(move || {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_millis(200) {
+                let _ = std::fs::write(writing.join("status"), "0");
+            }
+        });
+        remove_dir(&dir);
+        cli.join().unwrap();
+        assert!(!dir.exists());
     }
 }

@@ -379,7 +379,7 @@ fn install(owner: &Weak<()>, progress: &Arc<Progress>) -> Result<(ExitStatus, St
         Some(progress),
     );
     // The script never gets to clean up when it is stopped, so do it here for every outcome.
-    let _ = std::fs::remove_dir_all(staging);
+    cli::remove_dir(&staging);
     result
 }
 

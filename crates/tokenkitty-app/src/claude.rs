@@ -153,7 +153,7 @@ fn sign_in(cli: &Path, owner: &Weak<()>) -> Result<(), Issue> {
             "Não foi possível abrir o Terminal para entrar no Claude. Tente novamente.".into(),
         ))
     };
-    let _ = std::fs::remove_dir_all(dir);
+    cli::remove_dir(&dir);
     result
 }
 

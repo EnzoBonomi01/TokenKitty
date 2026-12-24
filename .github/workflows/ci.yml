@@ -26,3 +26,21 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --locked
+  macos:
+    name: macOS clippy, test, build
+    # Intel, because GitHub often has no Apple silicon machine free and then cancels the job.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --locked
+      - name: Open each window with demo data
+        run: |
+          for window in show-popup welcome customize; do
+            target/debug/tokenkitty --demo "--$window" --exit-after-ms 3000
+          done

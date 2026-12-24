@@ -1,8 +1,9 @@
 //! A focusable, modeless setup window. The hover popup cannot own an interactive login.
-use crate::agy::{Action, Issue};
 use crate::monitor::Page;
-use tokenkitty_core::config::{AntigravityMode, Providers};
-use tokenkitty_core::usage::{Provider, ProviderUsage, UsageSnapshot};
+pub use crate::provider_page::{BACK, CLOSE, CONNECT, CONTINUE, STOP};
+use crate::provider_page::{PageText, Row, page_text, row};
+use tokenkitty_core::config::Providers;
+use tokenkitty_core::usage::{Provider, UsageSnapshot};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
@@ -13,11 +14,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-pub const CONNECT: u32 = 1200;
-pub const STOP: u32 = 1210;
-pub const CONTINUE: u32 = 1220;
-pub const BACK: u32 = 1221;
-pub const CLOSE: u32 = 1222;
 const TITLE: u32 = 100;
 const INFO: u32 = 101;
 const NAME: u32 = 110;
@@ -148,37 +144,6 @@ fn set(hwnd: HWND, id: u32, text: &str) {
     }
 }
 
-fn row_state(
-    active: bool,
-    manual: bool,
-    refreshing: bool,
-    usage: Option<&ProviderUsage>,
-) -> (&'static str, &'static str) {
-    if !active {
-        // A provider nobody connected yet is being looked for on this PC.
-        return (
-            if refreshing {
-                "Procurando…"
-            } else {
-                "Não conectado"
-            },
-            "",
-        );
-    }
-    if manual {
-        return ("Importação manual", "Automático");
-    }
-    let failed = usage.is_some_and(|u| u.status_note.is_some());
-    let has_metrics = usage.is_some_and(|u| !u.metrics.is_empty());
-    if refreshing && (!has_metrics || failed) {
-        ("Consultando…", "")
-    } else if failed {
-        ("Verificar conexão", "Reconectar")
-    } else {
-        ("Monitorando", "")
-    }
-}
-
 pub fn render(
     hwnd: HWND,
     providers: Providers,
@@ -195,91 +160,22 @@ pub fn render(
     let list = matches!(page, Page::List);
     for (idx, p) in Provider::ALL.into_iter().enumerate() {
         let i = idx as u32;
-        let active = providers.enabled(p);
-        let manual = p == Provider::Antigravity && providers.antigravity == AntigravityMode::Manual;
-        let usage = snapshot.providers.iter().find(|u| u.provider == p);
-        let (status, action) = if list {
-            row_state(active, manual, refreshing[idx], usage)
+        let row = if list {
+            row(p, providers, snapshot, refreshing[idx])
         } else {
-            ("", "")
+            Row::default()
         };
-        set(hwnd, NAME + i, if list { p.label() } else { "" });
-        set(hwnd, STATUS + i, status);
-        set(hwnd, CONNECT + i, action);
-        set(
-            hwnd,
-            STOP + i,
-            if !list {
-                ""
-            } else if active {
-                "Desconectar"
-            } else {
-                "Conectar"
-            },
-        );
+        set(hwnd, NAME + i, row.name);
+        set(hwnd, STATUS + i, row.status);
+        set(hwnd, CONNECT + i, row.action);
+        set(hwnd, STOP + i, row.toggle);
     }
-    let (title, note, primary, secondary) = match page {
-        Page::List => (
-            "O que o gato vai acompanhar?".to_owned(),
-            "Ao conectar, o TokenKitty consulta os limites da conta ativa neste PC a cada 3 minutos.",
-            "",
-            "",
-        ),
-        Page::Working(p, action) => {
-            let fallback = match action {
-                Action::Install if *p == Provider::Codex => "Procurando o Codex CLI neste PC…",
-                Action::Install => {
-                    "Instalando o Antigravity CLI do Google. Isso pode levar alguns minutos."
-                }
-                Action::Login => {
-                    "Conclua o login no navegador. O gato vai buscar seus limites automaticamente."
-                }
-                Action::Read => "Consultando os limites da conta ativa neste PC…",
-            };
-            (
-                format!("Conectando {}", p.label()),
-                progress.unwrap_or(fallback),
-                "",
-                "Cancelar",
-            )
-        }
-        Page::Prompt(p, issue, _) => {
-            let (message, button) = match issue {
-                Issue::Install if *p == Provider::Codex => (
-                    "O gato usa o Codex CLI oficial da OpenAI, que não foi encontrado neste PC. Instale com npm i -g @openai/codex num terminal e clique em Verificar de novo.",
-                    "Verificar de novo",
-                ),
-                Issue::Login if *p == Provider::Codex => (
-                    "Entre com sua conta ChatGPT no navegador. Assim que você entrar no Codex, o gato vai buscar seus limites.",
-                    "Continuar com ChatGPT ↗",
-                ),
-                Issue::Install => (
-                    "O gato precisa do Antigravity CLI oficial do Google. Instalar uma cópia para o TokenKitty neste PC? O download é de cerca de 300 MB.",
-                    "Instalar e continuar",
-                ),
-                Issue::Login if *p == Provider::Claude => (
-                    "Entre com sua conta claude.ai (Pro ou Max) no navegador. Assim que o login terminar, o gato vai buscar seus limites.",
-                    "Entrar com Claude ↗",
-                ),
-                Issue::Login => (
-                    "Escolha sua conta Google no navegador. Assim que você entrar no Antigravity, o gato vai buscar seus limites.",
-                    "Continuar com Google ↗",
-                ),
-                Issue::OtherAccount => (
-                    "O Claude Code deste PC usa uma chave de API ou outro provedor, sem os limites de 5 horas e semanal. Entre com sua conta claude.ai (Pro ou Max).",
-                    "Entrar com Claude ↗",
-                ),
-                Issue::Retry(note) => (note.as_str(), "Tentar novamente"),
-            };
-            (p.label().to_owned(), message, button, "Voltar")
-        }
-        Page::SaveFailed => (
-            "Configuração não salva".into(),
-            "Verifique se você pode gravar na pasta do TokenKitty e tente novamente.",
-            "",
-            "Voltar",
-        ),
-    };
+    let PageText {
+        title,
+        note,
+        primary,
+        secondary,
+    } = page_text(page, progress);
     set(hwnd, TITLE, &title);
     set(hwnd, INFO, note);
     set(hwnd, CONTINUE, primary);
@@ -423,44 +319,5 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pending_read_shows_loading_without_reconnect_until_read_fails() {
-        let loading = ProviderUsage::unavailable(Provider::Antigravity, "Carregando limites…");
-        assert_eq!(
-            row_state(true, false, true, Some(&loading)),
-            ("Consultando…", "")
-        );
-
-        let failed = ProviderUsage::unavailable(Provider::Antigravity, "Sessão expirada");
-        assert_eq!(
-            row_state(true, false, false, Some(&failed)),
-            ("Verificar conexão", "Reconectar")
-        );
-
-        let mut stale = UsageSnapshot::demo_figma(20).providers.remove(2);
-        stale.status_note = Some("Dados desatualizados".into());
-        assert_eq!(
-            row_state(true, false, true, Some(&stale)),
-            ("Consultando…", "")
-        );
-        assert_eq!(
-            row_state(true, false, false, Some(&stale)),
-            ("Verificar conexão", "Reconectar")
-        );
-
-        let healthy = UsageSnapshot::demo_figma(20).providers.remove(2);
-        assert_eq!(
-            row_state(true, false, true, Some(&healthy)),
-            ("Monitorando", "")
-        );
-        assert_eq!(row_state(false, false, true, None), ("Procurando…", ""));
-        assert_eq!(row_state(false, false, false, None), ("Não conectado", ""));
     }
 }

@@ -7,14 +7,21 @@ pub const BUBBLE_W: i32 = 300;
 /// Tail height below the bubble body (Figma `rabinho do balão`, 18x9).
 pub const TAIL_H: i32 = 9;
 /// Transparent margin around the bubble for the drop shadow.
+#[cfg(windows)]
 pub const SHADOW_MARGIN: i32 = 28;
 
 /// Posted to the owner when the balloon is dismissed. `wparam`: 0 = "Entendi"/✕, 1 = "Me dar um nome".
+#[cfg(windows)]
 pub const WM_WELCOME_DONE: u32 = 0x8000 + 8; // WM_APP + 8
+#[cfg(windows)]
 pub const WELCOME_NAME_IT: usize = 1;
 
 pub const TITLE: &str = "Miau! Prazer, sou seu gatinho.";
-pub const SUBTITLE: &str = "Fico aqui na barra de tarefas de olho nos seus limites de IA.";
+pub const SUBTITLE: &str = if cfg!(target_os = "macos") {
+    "Fico aqui no Dock de olho nos seus limites de IA."
+} else {
+    "Fico aqui na barra de tarefas de olho nos seus limites de IA."
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {

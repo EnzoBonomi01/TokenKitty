@@ -1,48 +1,4 @@
 use std::collections::VecDeque;
-use tokenkitty_core::sprite::scruff_anchor;
-
-/// Pure rectangle helper used to detect borderless-windowed fullscreen apps on Windows 11.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenRect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl ScreenRect {
-    pub const fn covers(self, monitor: Self) -> bool {
-        self.left <= monitor.left
-            && self.top <= monitor.top
-            && self.right >= monitor.right
-            && self.bottom >= monitor.bottom
-    }
-}
-
-/// Pure fullscreen visibility policy shared between startup and foreground reconciliation.
-pub const fn should_hide_for_fullscreen(
-    demo_mode: bool,
-    hide_on_fullscreen: bool,
-    foreground_is_fullscreen: bool,
-) -> bool {
-    !demo_mode && hide_on_fullscreen && foreground_is_fullscreen
-}
-
-/// Pure popup display gate: never show the topmost popup while the pet is hidden for fullscreen.
-pub const fn can_show_popup(hidden_for_fullscreen: bool) -> bool {
-    !hidden_for_fullscreen
-}
-
-/// Computes the cat window's `(x, y)` so the cursor holds the cat directly by its scruff (cangote),
-/// mirroring the anchor when the sprite faces left.
-pub const fn scruff_anchored_origin(
-    cursor_x: i32,
-    cursor_y: i32,
-    flip_horizontal: bool,
-) -> (i32, i32) {
-    let (ax, ay) = scruff_anchor(flip_horizontal);
-    (cursor_x - ax, cursor_y - ay)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingPointerPress {
@@ -120,10 +76,7 @@ impl LlPointerStream {
 
 #[cfg(windows)]
 mod imp {
-    use super::{
-        LlPointerStream, ScreenRect, can_show_popup, scruff_anchored_origin,
-        should_hide_for_fullscreen,
-    };
+    use super::LlPointerStream;
     use crate::agy::{Action, Issue};
     use crate::collectors::{
         antigravity_snapshot_path, app_data_dir, collect_local, import_antigravity_file,
@@ -133,11 +86,15 @@ mod imp {
         self, WM_CUSTOMIZE_SAVED, close_customize, customize_pre_translate, is_customize_open,
         open_customize, take_customize_result,
     };
-    use crate::monitor::{Monitor, Page, initial_settings, save_selection};
+    use crate::monitor::{Monitor, Page, initial_settings};
+    use crate::pet::{
+        ScreenRect, can_show_popup, hit_area, popup_cat, scruff_anchored_origin,
+        should_hide_for_fullscreen, tray_tooltip,
+    };
     use crate::popup::{
-        POPUP_WIDTH, PopupCat, WM_POPUP_EDIT_CAT, hide_popup, init_popup_window,
-        is_mouse_inside_popup, is_popup_visible, popup_height_current, show_popup_at,
-        update_popup_cat, update_popup_snapshot,
+        POPUP_WIDTH, WM_POPUP_EDIT_CAT, hide_popup, init_popup_window, is_mouse_inside_popup,
+        is_popup_visible, popup_height_current, show_popup_at, update_popup_cat,
+        update_popup_snapshot,
     };
     use crate::provider_window as setup;
     use crate::tray::{
@@ -924,20 +881,13 @@ mod imp {
         publish(ok);
     }
 
-    pub fn enable_import(had_snapshot: bool) -> std::io::Result<()> {
-        let path = app_data_dir().join("config.json");
-        let mut config = AppConfig::load_from(&path);
-        let mut settings = config
-            .providers
-            .unwrap_or_else(|| initial_settings(path.is_file() || had_snapshot));
-        settings.antigravity = AntigravityMode::Manual;
-        save_selection(&mut config, &path, settings)?;
+    /// Tells the app that is already running to use the imported quota.
+    pub fn announce_import() {
         unsafe {
             if let Ok(hwnd) = FindWindowW(w!("TokenKittyPetWindow"), w!("TokenKitty")) {
                 let _ = PostMessageW(Some(hwnd), WM_IMPORTED, WPARAM(0), LPARAM(0));
             }
         }
-        Ok(())
     }
 
     impl AppState {
@@ -959,37 +909,10 @@ mod imp {
         }
     }
 
-    fn hit_area(
-        frame: &SpriteFrame,
-        coat: CatCoat,
-        sprite_id: SpriteId,
-        flip: bool,
-    ) -> SpriteFrame {
-        let standing = sprite_id.standing_pose();
-        if standing == sprite_id {
-            frame.clone()
-        } else {
-            frame.over(&SpriteFrame::render(coat, standing, flip))
-        }
-    }
-
     fn save_config_if_not_demo(state: &AppState) {
         if !state.demo_mode {
             let _ = state.config.save_to(&state.config_path);
         }
-    }
-
-    fn popup_cat(config: &AppConfig) -> PopupCat {
-        let coat = config.coat();
-        PopupCat {
-            name: config.display_name(),
-            subtitle: coat.label().to_string(),
-            face: SpriteFrame::face_pixels(coat),
-        }
-    }
-
-    fn tray_tooltip(config: &AppConfig, snapshot: &UsageSnapshot) -> String {
-        format!("{} — {}", config.display_name(), snapshot.summary_line())
     }
 
     /// Opens "Personalizar gatinho" right above the cat (bottom edge where the popup would be).
@@ -1765,57 +1688,13 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{LaunchOptions, enable_import, run_app};
+pub use imp::{LaunchOptions, announce_import, run_app};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tokenkitty_core::behavior::TaskbarRail;
     use tokenkitty_core::sprite::{SPRITE_SIZE, SpriteFrame};
-
-    #[test]
-    fn borderless_fullscreen_rect_covers_monitor() {
-        let monitor = ScreenRect {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1080,
-        };
-        let borderless = ScreenRect {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1080,
-        };
-        let maximized_with_taskbar = ScreenRect {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1032,
-        };
-
-        assert!(borderless.covers(monitor));
-        assert!(!maximized_with_taskbar.covers(monitor));
-    }
-
-    #[test]
-    fn fullscreen_policy_honors_preference_and_gates_popup() {
-        // S4: launching in fullscreen with preference disabled must NOT hide the pet.
-        assert!(!should_hide_for_fullscreen(false, false, true));
-        // Preference enabled + fullscreen -> hide pet and block popup (S5).
-        let hidden = should_hide_for_fullscreen(false, true, true);
-        assert!(hidden);
-        assert!(!can_show_popup(hidden));
-        // Demo mode never hides.
-        assert!(!should_hide_for_fullscreen(true, true, true));
-    }
-
-    #[test]
-    fn scruff_anchor_positions_cursor_on_neck_both_directions() {
-        // S6: dragging anchors neck directly at cursor and mirrors when facing left.
-        assert_eq!(scruff_anchored_origin(500, 400, false), (471, 373));
-        assert_eq!(scruff_anchored_origin(500, 400, true), (466, 373));
-    }
 
     #[test]
     fn ll_pointer_stream_preserves_release_point_when_wm_lbuttondown_is_delayed() {

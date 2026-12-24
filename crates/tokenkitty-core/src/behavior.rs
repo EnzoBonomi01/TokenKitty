@@ -20,12 +20,12 @@ pub enum Facing {
     Right,
 }
 
-/// Horizontal walking rail anchored directly on top of the Windows taskbar.
+/// Horizontal walking rail anchored directly on top of the Windows taskbar or the macOS Dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaskbarRail {
     pub left: i32,
     pub right: i32,
-    /// Top Y coordinate of the taskbar in virtual screen coordinates.
+    /// Top Y coordinate of what the cat stands on, in virtual screen coordinates.
     pub taskbar_top: i32,
 }
 
@@ -56,6 +56,33 @@ impl RectI {
 
     pub const fn height(self) -> i32 {
         self.bottom - self.top
+    }
+}
+
+/// The rail under a cat at `cat_x` on macOS. The Dock only takes the middle of the screen, so the
+/// cat walks on top of it, or on the bottom edge of the screen when it was dropped beside it.
+/// `area` is the screen without the menu bar, down to its bottom edge.
+pub fn dock_rail(cat_x: i32, dock: Option<RectI>, area: RectI) -> TaskbarRail {
+    const CAT_W: i32 = SPRITE_SIZE as i32;
+    let floor = |left, right| TaskbarRail {
+        left,
+        right,
+        taskbar_top: area.bottom,
+    };
+    let Some(dock) = dock else {
+        return floor(area.left, area.right);
+    };
+    let center = cat_x + CAT_W / 2;
+    if center < dock.left && dock.left - area.left >= CAT_W {
+        floor(area.left, dock.left)
+    } else if center >= dock.right && area.right - dock.right >= CAT_W {
+        floor(dock.right, area.right)
+    } else {
+        TaskbarRail {
+            left: dock.left,
+            right: dock.right,
+            taskbar_top: dock.top,
+        }
     }
 }
 
@@ -347,6 +374,58 @@ impl CatActor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_rail_puts_the_cat_on_the_dock_or_on_the_floor_beside_it() {
+        let area = RectI {
+            left: 0,
+            top: 38,
+            right: 1512,
+            bottom: 982,
+        };
+        let dock = RectI {
+            left: 300,
+            top: 900,
+            right: 1212,
+            bottom: 982,
+        };
+        let on_dock = TaskbarRail {
+            left: 300,
+            right: 1212,
+            taskbar_top: 900,
+        };
+        assert_eq!(dock_rail(700, Some(dock), area), on_dock);
+        // Half on the Dock still counts as on it.
+        assert_eq!(dock_rail(300 - 32, Some(dock), area), on_dock);
+        assert_eq!(
+            dock_rail(300 - 33, Some(dock), area),
+            TaskbarRail {
+                left: 0,
+                right: 300,
+                taskbar_top: 982,
+            }
+        );
+        assert_eq!(
+            dock_rail(1300, Some(dock), area),
+            TaskbarRail {
+                left: 1212,
+                right: 1512,
+                taskbar_top: 982,
+            }
+        );
+        // A gap narrower than the cat is no floor.
+        let wide = RectI { left: 40, ..dock };
+        assert_eq!(dock_rail(0, Some(wide), area).taskbar_top, 900);
+        // Hidden Dock, or one on the side of the screen.
+        assert_eq!(
+            dock_rail(700, None, area),
+            TaskbarRail {
+                left: 0,
+                right: 1512,
+                taskbar_top: 982,
+            }
+        );
+    }
 
     #[test]
     fn cat_walks_and_bounces_at_taskbar_edges() {

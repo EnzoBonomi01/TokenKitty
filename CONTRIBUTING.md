@@ -4,8 +4,8 @@ Obrigado pelo interesse! Issues e pull requests são bem-vindos.
 
 ## Antes de começar
 
-- Para bugs, abra uma issue com a versão do Windows, a versão do TokenKitty e
-  os passos para reproduzir.
+- Para bugs, abra uma issue com a versão do Windows ou do macOS, a versão do
+  TokenKitty e os passos para reproduzir.
 - Para mudanças maiores (nova raça, novo provedor, novo comportamento), abra
   uma issue antes para combinar a ideia.
 
@@ -21,12 +21,13 @@ bash scripts/test-isolated.sh
 
 O script copia o código atual para um contêiner descartável e roda os
 testes portáteis sem montar sua pasta de trabalho. O GitHub Actions verifica
-a formatação, o Clippy, os testes e a compilação no Windows.
+a formatação, o Clippy, os testes e a compilação no Windows e no macOS.
 
-## Interface do Windows
+## Interface do Windows e do Mac
 
-Use uma máquina virtual descartável com Windows 10 ou 11, perfil limpo e
-[Rust](https://rustup.rs) estável. Dentro da VM, na pasta do projeto, rode
+Use uma máquina virtual descartável com Windows 10 ou 11, ou com macOS 13 ou
+mais novo, perfil limpo e [Rust](https://rustup.rs) estável. Dentro da VM, na
+pasta do projeto, rode
 
 ```powershell
 cargo run -p tokenkitty -- --demo

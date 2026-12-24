@@ -1,14 +1,14 @@
 //! Use the official Codex CLI only. Login and its credentials stay with Codex:
 //! TokenKitty never reads `auth.json`, it asks the CLI for the account's limits.
 use crate::agy::{Action, Issue, Progress, Step, Stop, run};
+use crate::cli;
 use crate::collectors::{
     CodexRateLimits, codex_usage, collect_local, local_utc_offset_secs, now_unix_secs,
 };
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Write};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -27,12 +27,17 @@ fn failed() -> Issue {
 
 fn api_key() -> Issue {
     Issue::Retry(
-        "O Codex deste PC entrou com uma chave de API, e os limites de uso só existem em contas ChatGPT. Num terminal, rode codex logout e depois codex login, e tente novamente."
-            .into(),
+        concat!(
+            "O Codex deste ",
+            computer!(),
+            " entrou com uma chave de API, e os limites de uso só existem em contas ChatGPT. Num terminal, rode codex logout e depois codex login, e tente novamente."
+        )
+        .into(),
     )
 }
 
 /// npm packages that carry the native CLI, with the folder each one uses.
+#[cfg(windows)]
 const VENDORS: [(&str, &str); 2] = [
     ("codex-win32-x64", "x86_64-pc-windows-msvc"),
     ("codex-win32-arm64", "aarch64-pc-windows-msvc"),
@@ -40,6 +45,7 @@ const VENDORS: [(&str, &str); 2] = [
 
 /// The native `codex.exe`. npm only puts `codex.cmd` on PATH, and a script shim can be
 /// neither started without a console nor stopped cleanly on a timeout.
+#[cfg(windows)]
 fn find_cli() -> Option<PathBuf> {
     let path: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .filter(|d| d.is_absolute())
@@ -67,10 +73,17 @@ fn find_cli() -> Option<PathBuf> {
     installed.chain(from_npm).find(|p| p.is_file())
 }
 
+/// The CLI the user installed, else the one the Codex app for macOS carries.
+#[cfg(not(windows))]
+fn find_cli() -> Option<PathBuf> {
+    let app = PathBuf::from("/Applications/Codex.app/Contents/Resources/codex");
+    cli::find("codex").or_else(|| app.is_file().then_some(app))
+}
+
 /// What a connection is doing, in the Codex words of the setup window.
 pub fn step_text(step: Step) -> String {
     match step {
-        Step::Find => "Procurando o Codex CLI neste PC…".into(),
+        Step::Find => concat!("Procurando o Codex CLI neste ", computer!(), "…").into(),
         Step::Login => "Entrando… Conclua o login com sua conta ChatGPT no navegador. O gato vai buscar seus limites automaticamente.".into(),
         other => other.text(),
     }
@@ -127,14 +140,12 @@ fn reply(line: &str, now_unix: i64, offset_secs: i64) -> Option<Reply> {
 }
 
 /// Asks the CLI's app server for the live limits over stdin/stdout, then stops it.
-fn read_limits(cli: &Path, owner: &Weak<()>) -> Result<Reply, Stop> {
+fn read_limits(exe: &Path, owner: &Weak<()>) -> Result<Reply, Stop> {
     if owner.upgrade().is_none() {
         return Err(Stop::Cancelled);
     }
-    let mut child = Command::new(cli)
+    let mut child = cli::command(exe)
         .arg("app-server")
-        .current_dir(std::env::temp_dir())
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -191,8 +202,7 @@ fn read_limits(cli: &Path, owner: &Weak<()>) -> Result<Reply, Stop> {
             Err(RecvTimeoutError::Disconnected) => break Ok(Reply::Failed),
         }
     };
-    let _ = child.kill();
-    let _ = child.wait();
+    cli::stop(&mut child);
     result
 }
 
@@ -208,7 +218,7 @@ fn login_issue(code: Option<i32>, output: &str) -> Option<Issue> {
     }
 }
 
-/// Limits from a session this PC ran in the last hours, marked as not live.
+/// Limits from a session this computer ran in the last hours, marked as not live.
 fn local() -> Option<ProviderUsage> {
     let usage = collect_local(Provider::Codex);
     (!usage.metrics.is_empty()).then_some(usage)

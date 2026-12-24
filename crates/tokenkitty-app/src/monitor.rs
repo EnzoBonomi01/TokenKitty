@@ -1,9 +1,12 @@
 use crate::agy::{self, Action, Issue, Progress, Step};
 use crate::codex;
-use crate::collectors::{antigravity_snapshot_path, collect_local, now_unix_secs, user_home_dir};
+use crate::collectors::{
+    antigravity_snapshot_path, app_data_dir, collect_local, now_unix_secs, user_home_dir,
+};
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use tokenkitty_core::config::{AntigravityMode, AppConfig, Providers};
 use tokenkitty_core::usage::{Provider, ProviderUsage, UsageSnapshot};
 
@@ -39,6 +42,8 @@ struct Job {
 pub struct Monitor {
     pub page: Page,
     jobs: Vec<Job>,
+    /// Workers whose job is gone, with how long quitting may wait for each to clean up.
+    stopping: Vec<(Duration, JoinHandle<Result<ProviderUsage, Issue>>)>,
 }
 
 // Preserve existing collectors on upgrade. Everything else is found by detection.
@@ -88,6 +93,17 @@ pub fn save_selection(
     next.save_to(path)?;
     *config = next;
     Ok(())
+}
+
+/// Turns on the imported Antigravity quota from the command line.
+pub fn enable_import(had_snapshot: bool) -> std::io::Result<()> {
+    let path = app_data_dir().join("config.json");
+    let mut config = AppConfig::load_from(&path);
+    let mut settings = config
+        .providers
+        .unwrap_or_else(|| initial_settings(path.is_file() || had_snapshot));
+    settings.antigravity = AntigravityMode::Manual;
+    save_selection(&mut config, &path, settings)
 }
 
 fn update(snapshot: &mut UsageSnapshot, usage: ProviderUsage) {
@@ -155,8 +171,21 @@ impl Monitor {
         self.start(p, action, Kind::Connect, false);
     }
 
+    /// Ends these jobs. Losing its owner makes a worker stop the CLI or download it started.
+    fn stop(&mut self, which: impl Fn(&Job) -> bool) {
+        self.stopping.retain(|(_, worker)| !worker.is_finished());
+        for job in self.jobs.extract_if(.., |job| which(job)) {
+            // Reading Claude's limits ends with a request that cannot be interrupted, but leaves
+            // nothing behind.
+            let background = job.provider == Provider::Claude && job.kind != Kind::Connect;
+            let limit = Duration::from_secs(if background { 1 } else { 5 });
+            drop(job.owner);
+            self.stopping.push((limit, job.handle));
+        }
+    }
+
     fn start(&mut self, provider: Provider, action: Action, kind: Kind, manual: bool) {
-        self.jobs.retain(|job| job.provider != provider);
+        self.stop(|job| job.provider == provider);
         let owner = Arc::new(());
         let weak = Arc::downgrade(&owner);
         let progress = Arc::new(Progress::default());
@@ -188,17 +217,20 @@ impl Monitor {
     }
 
     pub fn cancel(&mut self) {
-        self.jobs.retain(|job| job.kind != Kind::Connect);
+        self.stop(|job| job.kind == Kind::Connect);
         self.page = Page::List;
     }
 
     pub fn shutdown(&mut self) {
-        for job in self.jobs.drain(..) {
-            drop(job.owner);
-            if job.provider == Provider::Antigravity {
-                // Let the worker stop a pending browser login / download before process exit.
-                let _ = job.handle.join();
-            }
+        self.stop(|_| true);
+        // Let the workers clean up before the process exits.
+        let started = Instant::now();
+        while self
+            .stopping
+            .iter()
+            .any(|(limit, worker)| started.elapsed() < *limit && !worker.is_finished())
+        {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -220,7 +252,7 @@ impl Monitor {
             self.page = Page::SaveFailed;
             return;
         }
-        self.jobs.retain(|job| job.provider != p);
+        self.stop(|job| job.provider == p);
         snapshot.providers.retain(|usage| usage.provider != p);
         self.page = Page::List;
     }
@@ -247,7 +279,7 @@ impl Monitor {
         }
         next.set_declined(usage.provider, false);
         save_selection(config, path, next)?;
-        self.jobs.retain(|job| job.provider != usage.provider);
+        self.stop(|job| job.provider == usage.provider);
         snapshot.updated_unix_secs = Some(now_unix_secs());
         update(snapshot, usage);
         Ok(())
@@ -297,7 +329,7 @@ impl Monitor {
                 };
                 self.page = Page::Prompt(job.provider, issue, retry)
             }
-            // Found on this PC. A failed save just means it is looked for again next time.
+            // Found on this computer. A failed save just means it is looked for again next time.
             (Kind::Detect, Ok(usage)) => {
                 let _ = self.enable(usage, false, config, path, snapshot);
             }
@@ -560,6 +592,42 @@ mod tests {
         monitor.cancel();
         assert!(monitor.jobs.is_empty());
         assert_eq!(monitor.page, Page::List);
+    }
+
+    /// Whether quitting waits for a job that was running, after `before` happened to it.
+    fn quitting_waits(kind: Kind, before: impl FnOnce(&mut Monitor)) -> bool {
+        let stopped = Arc::new(());
+        let mut job = fake(Provider::Claude, kind, Err(Issue::Login));
+        let (owner, held) = (Arc::downgrade(&job.owner), stopped.clone());
+        job.handle = std::thread::spawn(move || {
+            while owner.strong_count() > 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // Stopping the CLI and removing its files takes a moment.
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+            Err(Issue::Login)
+        });
+        let mut monitor = Monitor::default();
+        monitor.jobs.push(job);
+        before(&mut monitor);
+        monitor.shutdown();
+        Arc::strong_count(&stopped) == 1
+    }
+
+    #[test]
+    fn quitting_waits_for_a_login_to_stop() {
+        assert!(quitting_waits(Kind::Connect, |_| {}));
+    }
+
+    #[test]
+    fn quitting_waits_for_a_login_cancelled_just_before() {
+        assert!(quitting_waits(Kind::Connect, Monitor::cancel));
+    }
+
+    #[test]
+    fn quitting_waits_for_a_background_read_to_stop() {
+        assert!(quitting_waits(Kind::Refresh, |_| {}));
     }
 
     #[test]

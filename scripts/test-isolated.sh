@@ -7,11 +7,12 @@ usage() {
 Usage: scripts/test-isolated.sh [PROFILE...] [OPTIONS]
 
 Profiles (combinable; defaults to --all when none is specified):
-  --all             Run --portable, --windows-check, --windows-build, and --windows-test
+  --all             Run --portable, --windows-check, --windows-build, --windows-test, and --macos-check
   --portable        Linux fmt + clippy + workspace unit tests (tokenkitty-core & portable app tests)
   --windows-check   Cross-target clippy for x86_64-pc-windows-gnu (checks all #[cfg(windows)] code)
   --windows-build   Cross-compile and link tokenkitty.exe via mingw-w64
   --windows-test    Run all workspace unit tests (including #[cfg(windows)]) via headless wine64
+  --macos-check     Cross-target clippy for aarch64-apple-darwin (type-checks all macOS code; no link, no run)
 
 Options:
   --test-filter STR Pass a filter string to cargo test (e.g. --test-filter agy)
@@ -30,6 +31,7 @@ run_portable=0
 run_win_check=0
 run_win_build=0
 run_win_test=0
+run_mac_check=0
 use_cache=1
 rebuild_image=0
 clean_cache=0
@@ -43,6 +45,7 @@ while (($# > 0)); do
       run_win_check=1
       run_win_build=1
       run_win_test=1
+      run_mac_check=1
       any_profile=1
       ;;
     --portable)
@@ -59,6 +62,10 @@ while (($# > 0)); do
       ;;
     --windows-test)
       run_win_test=1
+      any_profile=1
+      ;;
+    --macos-check)
+      run_mac_check=1
       any_profile=1
       ;;
     --test-filter)
@@ -96,6 +103,7 @@ if ((any_profile == 0 && clean_cache == 0)); then
   run_win_check=1
   run_win_build=1
   run_win_test=1
+  run_mac_check=1
 fi
 
 # Resolve Docker context safely without touching WSL production daemons on Windows.
@@ -188,6 +196,7 @@ run_args=(
   -e RUN_WIN_CHECK="$run_win_check"
   -e RUN_WIN_BUILD="$run_win_build"
   -e RUN_WIN_TEST="$run_win_test"
+  -e RUN_MAC_CHECK="$run_mac_check"
   -e TEST_FILTER="$test_filter"
   -w /tmp
 )
@@ -208,11 +217,11 @@ if [ -n "${TEST_FILTER:-}" ]; then
 fi
 
 if [ "$RUN_PORTABLE" = "1" ]; then
-  echo "=== [1/4] Portable: cargo fmt --all -- --check ==="
+  echo "=== [1/5] Portable: cargo fmt --all -- --check ==="
   cargo fmt --all -- --check
-  echo "=== [1/4] Portable: cargo clippy (tokenkitty-core, Linux) ==="
+  echo "=== [1/5] Portable: cargo clippy (tokenkitty-core, Linux) ==="
   cargo clippy -p tokenkitty-core --all-targets --locked --offline -- -D warnings
-  echo "=== [1/4] Portable: cargo test (workspace, Linux) ==="
+  echo "=== [1/5] Portable: cargo test (workspace, Linux) ==="
   if [ -n "$filter_args" ]; then
     cargo test --workspace --locked --offline -- "$filter_args"
   else
@@ -221,12 +230,12 @@ if [ "$RUN_PORTABLE" = "1" ]; then
 fi
 
 if [ "$RUN_WIN_CHECK" = "1" ]; then
-  echo "=== [2/4] Windows cross-check: cargo clippy (x86_64-pc-windows-gnu) ==="
+  echo "=== [2/5] Windows cross-check: cargo clippy (x86_64-pc-windows-gnu) ==="
   cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked --offline -- -D warnings
 fi
 
 if [ "$RUN_WIN_BUILD" = "1" ]; then
-  echo "=== [3/4] Windows cross-build: cargo build (x86_64-pc-windows-gnu) ==="
+  echo "=== [3/5] Windows cross-build: cargo build (x86_64-pc-windows-gnu) ==="
   cargo build --workspace --target x86_64-pc-windows-gnu --locked --offline
   exe="/tmp/target/x86_64-pc-windows-gnu/debug/tokenkitty.exe"
   test -s "$exe"
@@ -234,18 +243,23 @@ if [ "$RUN_WIN_BUILD" = "1" ]; then
 fi
 
 if [ "$RUN_WIN_TEST" = "1" ]; then
-  echo "=== [4/4] Windows unit tests via headless wine64 (x86_64-pc-windows-gnu) ==="
+  echo "=== [4/5] Windows unit tests via headless wine64 (x86_64-pc-windows-gnu) ==="
   if [ -n "$filter_args" ]; then
     cargo test --workspace --target x86_64-pc-windows-gnu --locked --offline -- "$filter_args"
   else
     cargo test --workspace --target x86_64-pc-windows-gnu --locked --offline
   fi
 fi
+
+if [ "$RUN_MAC_CHECK" = "1" ]; then
+  echo "=== [5/5] macOS cross-check: cargo clippy (aarch64-apple-darwin) ==="
+  cargo clippy --workspace --all-targets --target aarch64-apple-darwin --locked --offline -- -D warnings
+fi
 '
 
 # Stream working sources (including new untracked Rust files) without bind-mounting the checkout.
 git ls-files -z --cached --others --exclude-standard -- \
   Cargo.toml Cargo.lock .cargo/config.toml 'crates/*/Cargo.toml' \
-  'crates/*.rs' crates/tokenkitty-app/src/install-agy.ps1 |
+  'crates/*.rs' crates/tokenkitty-app/src/install-agy.ps1 crates/tokenkitty-app/src/install-agy.sh |
   tar -cf - --null --no-recursion -T - |
   docker_cmd "${run_args[@]}" "$image" sh -ec "$container_script"

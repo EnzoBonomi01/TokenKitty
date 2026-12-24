@@ -1,26 +1,27 @@
 use tokenkitty_core::breed::Rgba;
-use tokenkitty_core::usage::{Provider, UsageSnapshot};
+use tokenkitty_core::usage::{Provider, ProviderUsage, UsageSnapshot};
 
 /// Fixed logical width matching Figma (`03 · Popup de limites`).
 pub const POPUP_WIDTH: i32 = 320;
 
 /// Posted to the owner window when the user clicks the cat's face or name (opens "Personalizar").
+#[cfg(windows)]
 pub const WM_POPUP_EDIT_CAT: u32 = 0x8000 + 6; // WM_APP + 6
 
 const PAD: f32 = 16.0;
-const SECTION_GAP: f32 = 16.0;
-const DIVIDER_H: f32 = 1.0;
+pub const SECTION_GAP: f32 = 16.0;
+pub const DIVIDER_H: f32 = 1.0;
 /// Figma "Popup B · selo B2": wordmark row (18) + gap (12) + cat card (64).
-const HEADER_H: f32 = 94.0;
+pub const HEADER_H: f32 = 94.0;
 /// Cat card offset from the top of the header.
-const CARD_TOP: f32 = 30.0;
-const AVATAR: f32 = 64.0;
+pub const CARD_TOP: f32 = 30.0;
+pub const AVATAR: f32 = 64.0;
 /// Left edge of the popup content (16px padding + 1px border).
-const CONTENT_LEFT: f32 = PAD + 1.0;
-const PROVIDER_HEADER_H: f32 = 17.0;
-const METRIC_GAP: f32 = 12.0;
-const METRIC_H: f32 = 28.0;
-const NOTE_H: f32 = 18.0;
+pub const CONTENT_LEFT: f32 = PAD + 1.0;
+pub const PROVIDER_HEADER_H: f32 = 17.0;
+pub const METRIC_GAP: f32 = 12.0;
+pub const METRIC_H: f32 = 28.0;
+pub const NOTE_H: f32 = 18.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Link {
@@ -78,12 +79,38 @@ pub fn compute_popup_height(snapshot: &UsageSnapshot) -> i32 {
     (h.round() as i32) + 2
 }
 
+/// When the usage was read, for the popup header.
+pub fn updated_text(snapshot: &UsageSnapshot, now_unix_secs: i64) -> String {
+    let partial = |p: &ProviderUsage| p.status_note.is_some() && !p.metrics.is_empty();
+    if snapshot.providers.is_empty() {
+        String::new()
+    } else if snapshot.providers.iter().any(partial) {
+        "leitura parcial".into()
+    } else {
+        snapshot.updated_ago_text(now_unix_secs)
+    }
+}
+
+/// 5x5 chunky Silkscreen-style pixel glyphs for the `TOKENKITTY` wordmark.
+pub fn pixel_glyph(ch: char) -> (&'static [u8], usize) {
+    match ch {
+        'T' => (&[0b11111, 0b00110, 0b00110, 0b00110, 0b00110], 5),
+        'O' => (&[0b01110, 0b11011, 0b11011, 0b11011, 0b01110], 5),
+        'K' => (&[0b11011, 0b11110, 0b11100, 0b11110, 0b11011], 5),
+        'E' => (&[0b11111, 0b11000, 0b11110, 0b11000, 0b11111], 5),
+        'N' => (&[0b11001, 0b11101, 0b11111, 0b10111, 0b10011], 5),
+        'I' => (&[0b11, 0b11, 0b11, 0b11, 0b11], 2),
+        'Y' => (&[0b11011, 0b11011, 0b01110, 0b00110, 0b00110], 5),
+        _ => (&[0; 5], 4),
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{
         AVATAR, CARD_TOP, DIVIDER_H, HEADER_H, Link, LinkHitRect, METRIC_GAP, METRIC_H, NOTE_H,
         PAD, POPUP_WIDTH, PROVIDER_HEADER_H, PopupCat, SECTION_GAP, WM_POPUP_EDIT_CAT,
-        cat_edit_hit, compute_popup_height,
+        cat_edit_hit, compute_popup_height, pixel_glyph, updated_text,
     };
     use crate::collectors::now_unix_secs;
     use crate::ui::{self, palette};
@@ -446,20 +473,6 @@ mod imp {
         })
     }
 
-    /// 5x5 chunky Silkscreen-style pixel glyphs for the `TOKENKITTY` wordmark.
-    fn pixel_glyph(ch: char) -> (&'static [u8], usize) {
-        match ch {
-            'T' => (&[0b11111, 0b00110, 0b00110, 0b00110, 0b00110], 5),
-            'O' => (&[0b01110, 0b11011, 0b11011, 0b11011, 0b01110], 5),
-            'K' => (&[0b11011, 0b11110, 0b11100, 0b11110, 0b11011], 5),
-            'E' => (&[0b11111, 0b11000, 0b11110, 0b11000, 0b11111], 5),
-            'N' => (&[0b11001, 0b11101, 0b11111, 0b10111, 0b10011], 5),
-            'I' => (&[0b11, 0b11, 0b11, 0b11, 0b11], 2),
-            'Y' => (&[0b11011, 0b11011, 0b01110, 0b00110, 0b00110], 5),
-            _ => (&[0; 5], 4),
-        }
-    }
-
     unsafe fn draw_pixel_wordmark(
         rt: &ID2D1DCRenderTarget,
         brush: &ID2D1SolidColorBrush,
@@ -629,18 +642,7 @@ mod imp {
                     );
                     time_right -= 74.0;
                 }
-                let ago = if state.snapshot.providers.is_empty() {
-                    String::new()
-                } else if state
-                    .snapshot
-                    .providers
-                    .iter()
-                    .any(|p| p.status_note.is_some() && !p.metrics.is_empty())
-                {
-                    "leitura parcial".into()
-                } else {
-                    state.snapshot.updated_ago_text(now_unix_secs())
-                };
+                let ago = updated_text(&state.snapshot, now_unix_secs());
                 draw_text(
                     rt,
                     &res.fmt_11_reg,

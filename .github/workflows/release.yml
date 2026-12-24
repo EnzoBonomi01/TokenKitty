@@ -5,8 +5,28 @@ on:
 permissions:
   contents: write
 jobs:
+  macos:
+    name: Build for macOS
+    # Intel, because GitHub often has no Apple silicon machine free and then cancels the job, which
+    # would hold the whole release. The script builds for both kinds of Mac on either one.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Package
+        run: bash scripts/package-macos.sh "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: target/macos/tokenkitty-macos.zip*
+          if-no-files-found: error
   release:
     name: Build and publish
+    needs: macos
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -27,6 +47,9 @@ jobs:
           Compress-Archive -Path dist\* -DestinationPath tokenkitty-windows-x64.zip
           (Get-FileHash tokenkitty-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant() |
             Out-File -Encoding ascii tokenkitty-windows-x64.zip.sha256
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
       - name: Create GitHub release
         shell: pwsh
         env:
@@ -34,4 +57,5 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create $env:TAG tokenkitty-windows-x64.zip tokenkitty-windows-x64.zip.sha256 `
+            tokenkitty-macos.zip tokenkitty-macos.zip.sha256 `
             --repo $env:GITHUB_REPOSITORY --title "TokenKitty $env:TAG" --generate-notes

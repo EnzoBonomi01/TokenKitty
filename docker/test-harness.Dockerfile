@@ -17,9 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 RUN rustup component add rustfmt clippy \
-    && rustup target add x86_64-pc-windows-gnu
+    && rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin
 
-# Pre-fetch all locked crates (both Linux and Windows targets) so runtime containers run --network=none.
+# Pre-fetch all locked crates (Linux, Windows and macOS targets) so runtime containers run --network=none.
 WORKDIR /tmp/prefetch
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo/config.toml .cargo/config.toml
